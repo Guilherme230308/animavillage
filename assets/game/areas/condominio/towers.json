@@ -1,12 +1,22 @@
 [
  {
-  "file": "tower_01.png",
-  "x": 515,
-  "y": 101,
-  "sort_y": 334,
+  "file": "tower_10.png",
+  "x": 955,
+  "y": 598,
+  "sort_y": 830,
   "foot_center": [
-   606,
-   346
+   1060,
+   842
+  ]
+ },
+ {
+  "file": "tower_09.png",
+  "x": 806,
+  "y": 749,
+  "sort_y": 980,
+  "foot_center": [
+   891,
+   992
   ]
  },
  {
@@ -20,6 +30,36 @@
   ]
  },
  {
+  "file": "tower_08.png",
+  "x": 650,
+  "y": 895,
+  "sort_y": 1136,
+  "foot_center": [
+   737,
+   1148
+  ]
+ },
+ {
+  "file": "tower_01.png",
+  "x": 515,
+  "y": 101,
+  "sort_y": 334,
+  "foot_center": [
+   606,
+   346
+  ]
+ },
+ {
+  "file": "tower_07.png",
+  "x": 413,
+  "y": 880,
+  "sort_y": 1110,
+  "foot_center": [
+   504,
+   1122
+  ]
+ },
+ {
   "file": "tower_03.png",
   "x": 377,
   "y": 248,
@@ -27,6 +67,16 @@
   "foot_center": [
    453,
    482
+  ]
+ },
+ {
+  "file": "tower_06.png",
+  "x": 277,
+  "y": 740,
+  "sort_y": 970,
+  "foot_center": [
+   359,
+   982
   ]
  },
  {
@@ -46,56 +96,6 @@
   "sort_y": 830,
   "foot_center": [
    228,
-   842
-  ]
- },
- {
-  "file": "tower_06.png",
-  "x": 277,
-  "y": 740,
-  "sort_y": 970,
-  "foot_center": [
-   359,
-   982
-  ]
- },
- {
-  "file": "tower_07.png",
-  "x": 413,
-  "y": 880,
-  "sort_y": 1110,
-  "foot_center": [
-   504,
-   1122
-  ]
- },
- {
-  "file": "tower_08.png",
-  "x": 650,
-  "y": 895,
-  "sort_y": 1136,
-  "foot_center": [
-   737,
-   1148
-  ]
- },
- {
-  "file": "tower_09.png",
-  "x": 806,
-  "y": 749,
-  "sort_y": 980,
-  "foot_center": [
-   891,
-   992
-  ]
- },
- {
-  "file": "tower_10.png",
-  "x": 955,
-  "y": 598,
-  "sort_y": 830,
-  "foot_center": [
-   1060,
    842
   ]
  }

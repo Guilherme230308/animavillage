@@ -1,25 +1,20 @@
 class_name LivingWorld
 extends Node
-## Mundo vivo: moradores passeando, carros nas ruas e brilho de postes à noite.
+## Mundo vivo: moradores passeando e brilho de postes à noite.
+## Sem carros em movimento (pedido de Guilherme); só os estacionados do cenário.
 ## Tudo é cenário — nada aqui causa dano, bloqueia tiros ou coleta itens.
 
-const CAR_COLORS := [Color("b8433a"), Color("3a6ab8"), Color("d8d8dc"), Color("3f3f46"),
-	Color("e0a33a"), Color("4a9a5a"), Color("7a4a9a")]
 const RESIDENTS_PER_AREA := {"condominio": 4, "estacionamento": 2}
 const DEFAULT_RESIDENTS := 3
-const MAX_CARS := 2
 
 var main: Node
 var _residents: Array[Resident] = []
-var _cars: Array[StreetCar] = []
 var _glows: Array[Sprite2D] = []
-var _lanes: Array[Dictionary] = []
 var _area_size := Vector2.ZERO
-var _car_timer := 2.0
 var _glow_texture: Texture2D
 
 
-## Recria moradores, brilhos e faixas de carro para a tela atual.
+## Recria moradores e brilhos para a tela atual.
 ## `excluded` são os personagens dos jogadores (não viram moradores).
 func on_area_loaded(excluded: Array) -> void:
 	clear()
@@ -30,25 +25,20 @@ func on_area_loaded(excluded: Array) -> void:
 	_area_size = tex.get_size() if tex != null else Vector2.ZERO
 	_spawn_residents(excluded)
 	_spawn_glows(area)
-	_lanes = _compute_lanes(area)
-	_car_timer = randf_range(1.0, 4.0)
 
 
 func clear() -> void:
-	for arr: Array in [_residents, _cars, _glows]:
+	for arr: Array in [_residents, _glows]:
 		for n: Node in arr:
 			if is_instance_valid(n):
 				n.queue_free()
 		arr.clear()
-	_lanes.clear()
 
 
 func resident_count() -> int:
 	return _residents.size()
 
 
-func lane_count() -> int:
-	return _lanes.size()
 
 
 const MAX_BUBBLES := 2
@@ -71,23 +61,6 @@ func tick(delta: float, darkness: float) -> void:
 	for g: Sprite2D in _glows:
 		if is_instance_valid(g):
 			g.modulate.a = 0.5 * darkness
-	_car_timer -= delta
-	if _car_timer <= 0.0:
-		_car_timer = randf_range(6.0, 13.0)
-		if _cars.size() < MAX_CARS and not _lanes.is_empty():
-			_spawn_car()
-	for i in range(_cars.size() - 1, -1, -1):
-		var car := _cars[i]
-		if not is_instance_valid(car):
-			_cars.remove_at(i)
-			continue
-		car.tick(delta, darkness)
-		var m := 90.0
-		if car.position.x < -m or car.position.y < -m \
-				or car.position.x > _area_size.x + m or car.position.y > _area_size.y + m:
-			car.queue_free()
-			_cars.remove_at(i)
-
 
 func _spawn_residents(excluded: Array) -> void:
 	var pool: Array = []
@@ -159,55 +132,3 @@ func _spawn_glows(area: Dictionary) -> void:
 		s.material = mat
 		main._world.add_child(s)
 		_glows.append(s)
-
-
-## Faixas de carro no leito das ruas de cada tela (polilinhas seguindo o
-## traçado real das vias internas). Explícitas porque a máscara de passeio
-## agora inclui rua + calçada — derivar das saídas jogaria carro na calçada.
-const LANES := {
-	"oeste": [
-		[Vector2(1780, 250), Vector2(1400, 520), Vector2(1050, 850), Vector2(760, 1150), Vector2(620, 1400), Vector2(590, 1700)],
-	],
-	"fundos": [
-		[Vector2(530, -70), Vector2(650, 350), Vector2(950, 700), Vector2(1350, 1040), Vector2(1700, 1130), Vector2(2630, 1130)],
-	],
-	"direita": [
-		[Vector2(1966, -70), Vector2(1750, 300), Vector2(1400, 650), Vector2(1000, 1050), Vector2(850, 1250), Vector2(500, 1330), Vector2(-70, 1330)],
-	],
-	"estacionamento": [
-		[Vector2(618, -70), Vector2(520, 180), Vector2(350, 330), Vector2(180, 360), Vector2(-70, 360)],
-		[Vector2(945, 1030), Vector2(700, 1400), Vector2(350, 1800), Vector2(80, 1980), Vector2(-70, 1960)],
-		[Vector2(800, 880), Vector2(1200, 872), Vector2(1734, 862)],
-	],
-}
-
-
-func _compute_lanes(_area: Dictionary) -> Array[Dictionary]:
-	var lanes: Array[Dictionary] = []
-	for pts: Array in LANES.get(String(main.current_area), []):
-		lanes.append({"points": pts})
-	return lanes
-
-
-func _spawn_car() -> void:
-	var lane: Dictionary = _lanes[randi() % _lanes.size()]
-	var pts: Array = (lane["points"] as Array).duplicate()
-	if randf() < 0.5:
-		pts.reverse()
-	var path: Array[Vector2] = []
-	for p: Vector2 in pts:
-		path.append(p)
-	var dir := (path[1] - path[0]).normalized()
-	# Mão de direção: desloca a faixa inteira para a direita do sentido inicial.
-	var offset := Vector2(-dir.y, dir.x) * 15.0
-	for i in path.size():
-		path[i] += offset
-	var car := StreetCar.new()
-	car.body_color = CAR_COLORS[randi() % CAR_COLORS.size()]
-	car.speed = randf_range(85.0, 130.0)
-	car.path = path
-	car.velocity = dir * car.speed
-	car.position = path[0]
-	car.z_index = 5
-	main._world.add_child(car)
-	_cars.append(car)

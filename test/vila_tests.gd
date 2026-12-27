@@ -132,8 +132,8 @@ func _run() -> void:
 	_check(not map.is_point_walkable(Vector2(700, 620)), "piscina bloqueada")
 	_check(not map.is_point_walkable(Vector2(30, 600)), "mata externa bloqueada")
 	_check(not map.is_point_walkable(Vector2(180, 260)), "quadra externa bloqueada")
-	var entrances: Array[Vector2] = [Vector2(606, 346), Vector2(859, 342), Vector2(453, 482), Vector2(316, 624), Vector2(228, 842), Vector2(359, 982), Vector2(504, 1122), Vector2(737, 1148), Vector2(891, 992), Vector2(1060, 842)]
-	var tower_centers: Array[Vector2] = [Vector2(606, 277), Vector2(859, 278), Vector2(453, 423), Vector2(316, 567), Vector2(228, 782), Vector2(359, 923), Vector2(504, 1068), Vector2(737, 1091), Vector2(891, 933), Vector2(1060, 777)]
+	var entrances: Array[Vector2] = [Vector2(1060, 842), Vector2(891, 992), Vector2(859, 342), Vector2(737, 1148), Vector2(606, 346), Vector2(504, 1122), Vector2(453, 482), Vector2(359, 982), Vector2(316, 624), Vector2(228, 842)]
+	var tower_centers: Array[Vector2] = [Vector2(1060, 777), Vector2(891, 933), Vector2(859, 278), Vector2(737, 1091), Vector2(606, 277), Vector2(504, 1068), Vector2(453, 423), Vector2(359, 923), Vector2(316, 567), Vector2(228, 782)]
 	for i in entrances.size():
 		_check(not map.is_point_walkable(tower_centers[i]), "miolo da Torre %d bloqueado" % (i + 1))
 		_check(map.is_footprint_walkable(entrances[i], Walker.FOOT_HALF), "entrada da Torre %d caminhável" % (i + 1))
@@ -150,6 +150,52 @@ func _run() -> void:
 	_check(behind != Vector2.INF, "existe chão caminhável atrás de uma torre")
 	if behind != Vector2.INF:
 		_check(bool(main.call("is_occluded", behind)), "torre fica na frente de quem passa atrás")
+	# Caminho reto contínuo na frente das torres, nas duas fileiras — inclusive
+	# trechos cobertos pelo sprite das torres (só o miolo/base bloqueia).
+	var front_rows: Array = [
+		[Vector2(215, 900), Vector2(290, 845), Vector2(375, 665), Vector2(510, 520), Vector2(660, 385), Vector2(885, 370), Vector2(955, 320)],
+		[Vector2(300, 960), Vector2(385, 1010), Vector2(510, 1145), Vector2(735, 1170), Vector2(900, 1015), Vector2(1070, 865), Vector2(1140, 770)],
+	]
+	main.ensure_finder()
+	var front_finder: PathFinder = main.get("_finder")
+	for row_i in front_rows.size():
+		var row: Array = front_rows[row_i]
+		var blocked_pts := 0
+		var straight := 0.0
+		for seg_i in row.size() - 1:
+			var a: Vector2 = row[seg_i]
+			var b: Vector2 = row[seg_i + 1]
+			straight += a.distance_to(b)
+			var steps := int(a.distance_to(b) / 8.0)
+			for s in steps + 1:
+				if not map.is_footprint_walkable(a.lerp(b, float(s) / float(maxi(steps, 1))), Walker.FOOT_HALF):
+					blocked_pts += 1
+		_check(blocked_pts == 0, "caminho reto da frente das torres contínuo, fileira %d (%d bloqueios)" % [row_i + 1, blocked_pts])
+		var route: PackedVector2Array = front_finder.find(row[0], row[row.size() - 1])
+		var route_len := 0.0
+		for seg_i in route.size() - 1:
+			route_len += route[seg_i].distance_to(route[seg_i + 1])
+		_check(route.size() >= 2 and route_len < straight * 1.25, "rota pela frente das torres sem desvio, fileira %d (%.0f vs %.0f)" % [row_i + 1, route_len, straight])
+	# Vãos entre torres vizinhas: dá para passar da frente para os fundos
+	# por entre cada par, mesmo onde o sprite cobre o personagem.
+	var gap_rows: Array = [
+		[Vector2(339, 742), Vector2(205, 607)],
+		[Vector2(452, 562), Vector2(317, 428)],
+		[Vector2(597, 417), Vector2(462, 283)],
+		[Vector2(761, 368), Vector2(704, 187)],
+		[Vector2(462, 1112), Vector2(460, 890)],
+		[Vector2(630, 1174), Vector2(611, 985)],
+		[Vector2(881, 1079), Vector2(747, 945)],
+		[Vector2(1043, 922), Vector2(908, 788)],
+	]
+	for gap_i in gap_rows.size():
+		var ga: Vector2 = gap_rows[gap_i][0]
+		var gb: Vector2 = gap_rows[gap_i][1]
+		var groute: PackedVector2Array = front_finder.find(ga, gb)
+		var glen := 0.0
+		for seg_i in groute.size() - 1:
+			glen += groute[seg_i].distance_to(groute[seg_i + 1])
+		_check(groute.size() >= 2 and glen < ga.distance_to(gb) * 1.6, "vão entre torres vizinhas %d liga frente e fundos (%.0f vs %.0f)" % [gap_i + 1, glen, ga.distance_to(gb)])
 	_check(not bool(main.call("is_occluded", Vector2(630, 790))), "praça não é coberta")
 	_check(not map.is_point_walkable(Vector2(84, 700)), "rua não faz parte da tela do condomínio")
 
@@ -1193,11 +1239,11 @@ func _coop_living_tests(main: Node) -> void:
 	_check(main.get("_room_screen") != null, "tela de sala existe")
 	_check(main.get("_scores_screen") != null, "tela de recordes existe")
 	_check(not bool(main.get("coop")), "solo continua sem coop")
-	# Mundo vivo: moradores no condomínio e faixas de carro só nas ruas.
+	# Mundo vivo: moradores no condomínio, sem carros em movimento.
 	main.load_area("condominio", "inicio")
 	var living: LivingWorld = main.get("living")
 	_check(living.resident_count() > 0, "moradores passeando no condomínio (%d)" % living.resident_count())
-	_check(living.lane_count() == 0, "sem carros dentro do condomínio")
+	_check(not living.has_method("lane_count"), "sem carros em movimento no mundo vivo")
 	# Balões dos moradores: frase da lista, sem repetir em sequência, com cooldown.
 	_check(Resident.PHRASES.size() >= 20, "moradores têm frases variadas (%d)" % Resident.PHRASES.size())
 	var last := -1
@@ -1223,7 +1269,6 @@ func _coop_living_tests(main: Node) -> void:
 		var spawn: String = (main.areas[area_id]["spawns"] as Dictionary).keys()[0]
 		main.load_area(area_id, spawn)
 		_check(living.resident_count() > 0, "moradores em %s" % area_id)
-		_check(living.lane_count() > 0, "faixas de carro na rua em %s" % area_id)
 	# Ciclo dia/noite: fase de dia escurece até o entardecer; noite é noite.
 	adv.start_phase(0)
 	adv.set("_ambient_t", Adventure.CYCLE_SECONDS * 0.5)
