@@ -25,3 +25,7 @@ node_modules/
 !site/**
 
 # Template fonts (subset WOFF2) restore from assets.lock.json like other media.
+
+# Fundos WebP das áreas e imagem de compartilhamento fazem parte do jogo
+!/assets/game/areas/*/bg.webp
+!/assets/share/share.jpg

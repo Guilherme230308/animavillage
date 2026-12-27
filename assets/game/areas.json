@@ -1,7 +1,7 @@
 {
  "oeste": {
   "title": "Rua lateral — quadras",
-  "bg": "res://assets/game/areas/oeste/bg.png",
+  "bg": "res://assets/game/areas/oeste/bg.webp",
   "walk": "res://assets/game/areas/oeste/walk.png",
   "towers": "",
   "exits": [
@@ -75,7 +75,7 @@
  },
  "fundos": {
   "title": "Rua dos fundos",
-  "bg": "res://assets/game/areas/fundos/bg.png",
+  "bg": "res://assets/game/areas/fundos/bg.webp",
   "walk": "res://assets/game/areas/fundos/walk.png",
   "towers": "",
   "exits": [
@@ -117,7 +117,7 @@
  },
  "direita": {
   "title": "Rua lateral direita",
-  "bg": "res://assets/game/areas/direita/bg.png",
+  "bg": "res://assets/game/areas/direita/bg.webp",
   "walk": "res://assets/game/areas/direita/walk.png",
   "towers": "",
   "exits": [
@@ -155,7 +155,7 @@
  },
  "estacionamento": {
   "title": "Estacionamento",
-  "bg": "res://assets/game/areas/estacionamento/bg.png",
+  "bg": "res://assets/game/areas/estacionamento/bg.webp",
   "walk": "res://assets/game/areas/estacionamento/walk.png",
   "towers": "",
   "exits": [
@@ -223,7 +223,7 @@
  },
  "condominio": {
   "title": "Térreo",
-  "bg": "res://assets/game/areas/condominio/bg.png",
+  "bg": "res://assets/game/areas/condominio/bg.webp",
   "walk": "res://assets/game/areas/condominio/walk.png",
   "towers": "res://assets/game/areas/condominio/towers.json",
   "exits": [

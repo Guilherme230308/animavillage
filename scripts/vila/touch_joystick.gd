@@ -1,6 +1,7 @@
 class_name TouchJoystick
 extends Control
-## Joystick virtual flutuante: toque na metade direita da tela e arraste.
+## Joystick virtual flutuante: toque na metade esquerda da tela e arraste.
+## Os botões de ação ficam à direita, para o outro polegar.
 ## Empurrar até a borda ativa a corrida.
 
 signal touched
@@ -28,7 +29,7 @@ func _ready() -> void:
 
 func _rest_position() -> Vector2:
 	var s := get_viewport_rect().size
-	return Vector2(s.x - RADIUS - EDGE, s.y - RADIUS - EDGE)
+	return Vector2(RADIUS + EDGE, s.y - RADIUS - EDGE)
 
 
 func _input(event: InputEvent) -> void:
@@ -54,8 +55,8 @@ func _input(event: InputEvent) -> void:
 
 func _accepts(pos: Vector2) -> bool:
 	var s := get_viewport_rect().size
-	# Metade direita, abaixo do HUD superior, fora dos outros botões.
-	if pos.x < s.x * 0.5 or pos.y <= 90.0:
+	# Metade esquerda, abaixo do HUD superior, fora dos outros botões.
+	if pos.x > s.x * 0.5 or pos.y <= 90.0:
 		return false
 	if _over_sibling(pos):
 		return false
@@ -78,6 +79,15 @@ func _over_sibling(pos: Vector2) -> bool:
 		var control := c as Control
 		if control.visible and control.get_global_rect().has_point(pos):
 			return true
+	# Minimapa e botão Mapa moram fora da camada touch: não puxar o direcional sobre eles.
+	var main := parent.get_parent()
+	if main != null:
+		for c in main.get_children():
+			if c == parent or not (c is Control) or c is SubViewportContainer:
+				continue
+			var control := c as Control
+			if control.visible and control.mouse_filter == Control.MOUSE_FILTER_STOP and control.get_global_rect().has_point(pos):
+				return true
 	return false
 
 

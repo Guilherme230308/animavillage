@@ -46,17 +46,23 @@ func _run() -> void:
 			brown_ok += 1
 	_check(brown_ok == 5, "passeio marrom/bege do Térreo ao redor da grama é caminhável (%d/5)" % brown_ok)
 	_check(not map.is_footprint_walkable(Vector2(860, 620), Walker.FOOT_HALF), "grama do Térreo continua bloqueada")
-	# Frente e entre torres: caminhável mesmo sob o sprite (a oclusão esconde a personagem).
+	# Entradas das torres ficam no passeio, fora da base; o miolo da torre bloqueia.
 	var tower_ok := 0
-	for p: Vector2 in [Vector2(606, 290), Vector2(453, 440), Vector2(316, 580), Vector2(359, 940), Vector2(737, 1110), Vector2(380, 500)]:
-		var q2: Vector2 = map.nearest_walkable(p, Walker.FOOT_HALF)
-		if map.is_footprint_walkable(q2, Walker.FOOT_HALF) and q2.distance_to(p) < 16.0:
+	for p: Vector2 in [Vector2(606, 346), Vector2(453, 482), Vector2(316, 624), Vector2(359, 982), Vector2(737, 1148)]:
+		if map.is_footprint_walkable(p, Walker.FOOT_HALF):
 			tower_ok += 1
-	_check(tower_ok >= 5, "passeio na frente e entre as torres é caminhável (%d/6)" % tower_ok)
+	_check(tower_ok == 5, "entrada das torres é caminhável (%d/5)" % tower_ok)
 	main.ensure_finder()
-	var through: PackedVector2Array = (main.get("_finder") as PathFinder).find(Vector2(606, 290), Vector2(453, 440))
+	var through: PackedVector2Array = (main.get("_finder") as PathFinder).find(Vector2(606, 346), Vector2(453, 482))
 	_check(through.size() >= 2, "dá para ir de uma torre à outra pelo passeio da frente")
 	_check(bool((main.get("_title_screen") as Control).visible), "abre na tela de título")
+	# "Jogar com amigos" é botão toggle no estilo dos demais, não checkbox.
+	var coop_b: Button = main.get("_coop_toggle")
+	_check(coop_b != null and coop_b.toggle_mode and not coop_b.button_pressed and coop_b.text.contains("Jogar com amigos"), "Jogar com amigos é botão toggle desligado")
+	coop_b.button_pressed = true
+	_check(bool(main.get("online_mode")) and coop_b.text.ends_with("- ativo") and not coop_b.text.contains("✓") and String((main.get("_char_heading") as Label).text).contains("Jogar com amigos"), "botão aceso ativa o modo com amigos")
+	coop_b.button_pressed = false
+	_check(not bool(main.get("online_mode")) and String((main.get("_char_heading") as Label).text) == "Escolha com quem jogar:", "tocar de novo volta ao modo solo")
 	# Escolha de personagem.
 	var cbuttons: Dictionary = main.get("_character_buttons")
 	_check(cbuttons.has("sophia") and cbuttons.has("luiza"), "dá para escolher Sophia ou Luiza")
@@ -92,6 +98,18 @@ func _run() -> void:
 	(cbuttons["sophia"] as Button).pressed.emit()
 	(pbuttons[0] as Button).pressed.emit()
 	_check(String(main.get("character")) == "sophia" and player.sheet_path.ends_with("sophia.png") and adv_pick.phase == 0 and not adv_pick.is_night() and not adv_pick.is_raining(), "jogar com Sophia usa a Sophia no nível 1")
+	# Visão inicial mais próxima e personagem menor em relação aos caminhos.
+	_check(is_equal_approx(float(main.get("_target_zoom")), 1.95)
+		and is_equal_approx((main.get("_camera") as Camera2D).zoom.x, 1.95),
+		"partida começa com zoom próximo (1.95)")
+	main.call("_zoom_by", 0.01)
+	_check(is_equal_approx(float(main.get("_target_zoom")), 1.25), "ainda dá para afastar até 1.25")
+	main.call("_zoom_by", 100.0)
+	_check(is_equal_approx(float(main.get("_target_zoom")), 4.0), "ainda dá para aproximar até 4.0")
+	main.set("_target_zoom", 1.95)
+	_check(is_equal_approx(Walker.SPRITE_SCALE, 0.75)
+		and is_equal_approx(Walker.FRAME_H * Walker.SPRITE_SCALE, 30.0),
+		"personagem com 30px de altura no mundo")
 
 	# Caminhar em cada direção nunca sai do passeio, e em pelo menos uma direção se move.
 	var total := 0.0
@@ -110,20 +128,24 @@ func _run() -> void:
 	_check(after_block.x < before.x or before.x - after_block.x == 0.0, "andou até a borda")
 	_check(map.is_footprint_walkable(player.position, Walker.FOOT_HALF), "bloqueio mantém o personagem no passeio")
 
-	# Torres: na frente e entre elas o passeio é caminhável; a torre desenha por cima e esconde.
+	# Torres são obstáculo: base bloqueada, entrada alcançável, caminho atrás existe.
 	_check(not map.is_point_walkable(Vector2(700, 620)), "piscina bloqueada")
 	_check(not map.is_point_walkable(Vector2(30, 600)), "mata externa bloqueada")
-	for fc: Vector2 in [Vector2(606, 277), Vector2(859, 278), Vector2(453, 423), Vector2(316, 567), Vector2(228, 782), Vector2(359, 923), Vector2(504, 1068), Vector2(737, 1091), Vector2(891, 933), Vector2(1060, 777)]:
-		var near_fc: Vector2 = map.nearest_walkable(fc, Walker.FOOT_HALF)
-		_check(near_fc.distance_to(fc) < 20.0 and map.is_footprint_walkable(near_fc, Walker.FOOT_HALF), "passeio na frente da torre em " + str(fc))
-		_check(bool(main.call("is_occluded", near_fc)), "personagem fica oculta na frente da torre em " + str(fc))
+	_check(not map.is_point_walkable(Vector2(180, 260)), "quadra externa bloqueada")
+	var entrances: Array[Vector2] = [Vector2(606, 346), Vector2(859, 342), Vector2(453, 482), Vector2(316, 624), Vector2(228, 842), Vector2(359, 982), Vector2(504, 1122), Vector2(737, 1148), Vector2(891, 992), Vector2(1060, 842)]
+	var tower_centers: Array[Vector2] = [Vector2(606, 277), Vector2(859, 278), Vector2(453, 423), Vector2(316, 567), Vector2(228, 782), Vector2(359, 923), Vector2(504, 1068), Vector2(737, 1091), Vector2(891, 933), Vector2(1060, 777)]
+	for i in entrances.size():
+		_check(not map.is_point_walkable(tower_centers[i]), "miolo da Torre %d bloqueado" % (i + 1))
+		_check(map.is_footprint_walkable(entrances[i], Walker.FOOT_HALF), "entrada da Torre %d caminhável" % (i + 1))
+		_check(_reachable(map, Vector2(630, 790), entrances[i], Rect2()), "entrada da Torre %d alcançável do início" % (i + 1))
+	_check(_all_walkable_reachable(map, Vector2(630, 790)), "Térreo sem bolsões isolados de caminho")
 	var under := 0
 	for gy in range(0, map.height * WalkMap.CELL, 20):
 		for gx in range(0, map.width * WalkMap.CELL, 20):
 			var top := Vector2(gx, gy)
 			if map.is_footprint_walkable(top, Walker.FOOT_HALF) and bool(main.call("is_occluded", top)):
 				under += 1
-	_check(under >= 20, "caminhos passam por baixo das torres, cobertos por elas (%d)" % under)
+	_check(under >= 10, "passeio atrás das torres passa coberto por elas (%d)" % under)
 	var behind := _first_walkable_behind(main, map)
 	_check(behind != Vector2.INF, "existe chão caminhável atrás de uma torre")
 	if behind != Vector2.INF:
@@ -147,6 +169,28 @@ func _run() -> void:
 				_check(_reach_rect(amap, spv, e["rect"]), "%s/%s alcança saída para %s" % [id, sp_name, e["to"]])
 		for e: Dictionary in areas[id]["exits"]:
 			_check(areas.has(e["to"]) and (areas[e["to"]]["spawns"] as Dictionary).has(e["spawn"]), "saída %s -> %s/%s válida" % [id, e["to"], e["spawn"]])
+	# Fidelidade das outras áreas: obstáculos bloqueados, calçadas/quadras
+	# caminháveis e nenhum bolsão isolado (tudo alcançável da chegada).
+	var fidelity := {
+		"estacionamento": {"blocked": [Vector2(560, 950), Vector2(220, 1350), Vector2(1480, 550), Vector2(430, 1900), Vector2(1300, 1500), Vector2(1400, 300)],
+			"open": [Vector2(900, 560), Vector2(1540, 862), Vector2(720, 1750), Vector2(300, 900)]},
+		"oeste": {"blocked": [Vector2(1700, 600), Vector2(1400, 950), Vector2(620, 480), Vector2(300, 700), Vector2(900, 80)],
+			"open": [Vector2(650, 900), Vector2(900, 580), Vector2(1050, 850), Vector2(600, 1450)]},
+		"fundos": {"blocked": [Vector2(1300, 400), Vector2(1900, 700), Vector2(600, 590), Vector2(300, 700), Vector2(1200, 1300)],
+			"open": [Vector2(850, 880), Vector2(950, 700), Vector2(1800, 1130), Vector2(650, 350)]},
+		"direita": {"blocked": [Vector2(1400, 350), Vector2(650, 850), Vector2(1210, 1130), Vector2(2300, 700), Vector2(1600, 1350)],
+			"open": [Vector2(1600, 900), Vector2(1200, 900), Vector2(500, 1330), Vector2(1400, 700)]},
+	}
+	for fid: String in fidelity:
+		var fspawn: String = (areas[fid]["spawns"] as Dictionary).keys()[0]
+		main.call("load_area", fid, fspawn)
+		var fmap: WalkMap = main.walk_map
+		var fsp: Array = areas[fid]["spawns"][fspawn]
+		_check(_all_walkable_reachable(fmap, Vector2(float(fsp[0]), float(fsp[1]))), "%s sem bolsões isolados de caminho" % fid)
+		for bp: Vector2 in fidelity[fid]["blocked"]:
+			_check(not fmap.is_point_walkable(bp), "%s: obstáculo bloqueado em %s" % [fid, bp])
+		for op: Vector2 in fidelity[fid]["open"]:
+			_check(fmap.is_footprint_walkable(op, Walker.FOOT_HALF), "%s: passeio caminhável em %s" % [fid, op])
 	# Percurso real: descer a escada do condomínio leva à rua lateral.
 	main.call("load_area", "condominio", "escada")
 	main.call("simulate_walk", Vector2.LEFT, 3.0, false)
@@ -175,11 +219,11 @@ func _run() -> void:
 		_check(ok and String(main.get("current_area")) == route[2], "clique leva %s -> %s (está em %s)" % [route[0], route[2], main.get("current_area")])
 	main.call("load_area", "estacionamento", "sul")
 	main.call("simulate_click_walk", Vector2(1540, 862), 60.0)
-	_check((main.get("_player") as Walker).position.distance_to(Vector2(1540, 862)) < 40.0, "clique chega à via do Ânima Clube")
+	_check((main.get("_player") as Walker).position.distance_to(Vector2(1540, 862)) < 40.0, "clique chega à via leste do estacionamento")
 	var mm: Minimap = main.get("_minimap")
 	_check(mm != null and mm.title == "Estacionamento" and mm.size.x > 100.0, "minimapa mostra a tela atual")
 	main.call("load_area", "estacionamento", "sul")
-	_check(not main.walk_map.is_point_walkable(Vector2(30, 310)) and not main.walk_map.is_point_walkable(Vector2(10, 330)), "sem passagem pela esquerda do estacionamento")
+	_check(not main.walk_map.is_point_walkable(Vector2(1400, 1500)) and not main.walk_map.is_point_walkable(Vector2(1480, 550)), "casas e construção leste do estacionamento bloqueadas")
 	var left_exit := false
 	for ex2: Dictionary in (main.areas as Dictionary)["estacionamento"]["exits"]:
 		if ex2["to"] == "oeste":
@@ -211,13 +255,26 @@ func _run() -> void:
 	var stats: Control = adv_ui.get("_stats")
 	_check(stats.visible and stats.position.x < 40.0 and stats.position.y < 30.0, "status no canto superior esquerdo")
 	_check(not (main.get("_hud") as Control).visible, "a faixa de lugar e controles não fica na tela")
+	# Botão Mapa: mostra/esconde o minimapa e salva a preferência.
+	var map_b: TouchButton = main.get("_minimap_button")
+	_check(map_b != null and map_b.visible and map_b.size.x >= 120.0 and map_b.size.y >= 48.0, "botão Mapa visível e grande para o toque durante a partida")
+	var shown_before := mm.visible
+	_check(map_b.text == ("Ocultar mapa" if shown_before else "Mostrar mapa"), "rótulo do botão Mapa reflete o estado do minimapa")
+	main.call("_toggle_minimap")
+	_check(mm.visible == not shown_before and bool(root.get_node("SaveStore").call("get_minimap_visible")) == mm.visible, "botão Mapa alterna o minimapa e salva a preferência")
+	main.call("_toggle_minimap")
+	_check(mm.visible == shown_before, "botão Mapa alterna de volta")
+	if not mm.visible:
+		main.call("_toggle_minimap")
+	var map_r := Rect2(map_b.position, map_b.size)
+	_check(not map_r.intersects(Rect2(mm.position, mm.size)) and not map_r.intersects(Rect2((buttons["pause"] as Control).position, (buttons["pause"] as Control).size)) and not map_r.intersects(Rect2((buttons["zoom_in"] as Control).position, (buttons["zoom_in"] as Control).size)) and not map_r.intersects(Rect2(shoot_b.position, shoot_b.size)), "botão Mapa não cobre minimapa, pausa, zoom nem Atirar")
 	_check(mm.visible and mm.position.x < 40.0 and mm.position.y > stats.position.y, "minimapa fica à esquerda, abaixo do status, e continua visível")
 	var weapon_r := Rect2(weapon_b.position, weapon_b.size)
 	var shoot_r := Rect2(shoot_b.position, shoot_b.size)
 	var mm_r := Rect2(mm.position, mm.size)
-	var joy_r := Rect2(vs.x - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0, vs.y - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0, TouchJoystick.RADIUS * 2.0, TouchJoystick.RADIUS * 2.0)
-	var beside := weapon_r.end.x <= joy_r.position.x - 12.0 and shoot_r.end.x <= joy_r.position.x - 12.0 and weapon_r.position.y < joy_r.end.y and shoot_r.end.y > joy_r.position.y
-	_check(beside and not weapon_r.intersects(mm_r) and not shoot_r.intersects(mm_r) and not weapon_r.intersects(joy_r) and not shoot_r.intersects(joy_r) and not weapon_r.intersects(shoot_r), "ações ao lado do direcional, sem se cobrir")
+	var joy_r := Rect2(TouchJoystick.EDGE, vs.y - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0, TouchJoystick.RADIUS * 2.0, TouchJoystick.RADIUS * 2.0)
+	var beside := weapon_r.position.x >= joy_r.end.x + 12.0 and shoot_r.position.x > weapon_r.position.x and shoot_r.end.x >= vs.x - 30.0
+	_check(beside and not weapon_r.intersects(mm_r) and not shoot_r.intersects(mm_r) and not weapon_r.intersects(joy_r) and not shoot_r.intersects(joy_r) and not weapon_r.intersects(shoot_r) and not mm_r.intersects(joy_r), "direcional à esquerda, ações à direita, sem se cobrir")
 	(main.get("_area_banner") as CanvasItem).visible = false
 	main.set("_tip_left", 0.0)
 	main.set("_tip_wait", 0.01)
@@ -232,14 +289,14 @@ func _run() -> void:
 	var next_wait := float(main.get("_tip_wait"))
 	_check(next_wait >= 20.0 and next_wait <= 40.0, "próxima dica espera entre 20 e 40 segundos")
 	var rest: Vector2 = joy.call("_rest_position")
-	_check(rest.x > vs.x * 0.5, "joystick descansa à direita")
-	var left := InputEventScreenTouch.new()
-	left.index = 1
-	left.position = Vector2(vs.x * 0.2, vs.y * 0.62)
-	left.pressed = true
-	joy._input(left)
-	_check(not joy.is_held(), "joystick ignora a metade esquerda")
-	var origin := Vector2(vs.x * 0.72, vs.y * 0.62)
+	_check(rest.x < vs.x * 0.5, "joystick descansa à esquerda")
+	var right := InputEventScreenTouch.new()
+	right.index = 1
+	right.position = Vector2(vs.x * 0.8, vs.y * 0.62)
+	right.pressed = true
+	joy._input(right)
+	_check(not joy.is_held(), "joystick ignora a metade direita")
+	var origin := Vector2(vs.x * 0.28, vs.y * 0.82)
 	var press := InputEventScreenTouch.new()
 	press.index = 0
 	press.position = origin
@@ -273,6 +330,8 @@ func _run() -> void:
 	_check(bool((main.get("_paths_overlay") as Sprite2D).visible), "botão de caminhos funciona")
 
 	await _adventure_tests(main)
+	_coop_living_tests(main)
+	_mission_tests(main)
 	main.queue_free()
 	await process_frame
 	if _failures.is_empty():
@@ -311,6 +370,29 @@ func _reachable(map: WalkMap, from: Vector2, to: Vector2, blocked: Rect2) -> boo
 				seen[idx] = 1
 				queue.append(n)
 	return false
+
+
+func _all_walkable_reachable(map: WalkMap, from: Vector2) -> bool:
+	var c := WalkMap.CELL
+	var start := Vector2i(int(from.x / c), int(from.y / c))
+	if not map.is_cell_walkable(start.x, start.y):
+		return false
+	var seen := PackedByteArray()
+	seen.resize(map.width * map.height)
+	var queue: Array[Vector2i] = [start]
+	seen[start.y * map.width + start.x] = 1
+	var head := 0
+	var reached := 0
+	while head < queue.size():
+		var cur: Vector2i = queue[head]
+		head += 1
+		reached += 1
+		for dlt: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n := cur + dlt
+			if map.is_cell_walkable(n.x, n.y) and seen[n.y * map.width + n.x] == 0:
+				seen[n.y * map.width + n.x] = 1
+				queue.append(n)
+	return reached == map.walkable_count()
 
 
 func _first_walkable_behind(main: Node, map: WalkMap) -> Vector2:
@@ -581,15 +663,17 @@ func _adventure_tests(main: Node) -> void:
 	main.call("clear_move")
 	_check(not bool(main.get("move_running")), "parar a rota para de correr")
 	adv.darts = 0
-	# Coletar todas as moedas do nível: abre o próximo.
+	# Completar os três objetivos (moedas, gatos, encomendas): abre o próximo.
 	adv.coins_got = adv.coins_goal() - 1
+	adv.cats_got = adv.cats_goal()
+	adv.parcels_done = adv.parcels_goal()
 	var area: String = main.current_area
 	if (adv.coins[area] as Array).is_empty():
 		(adv.coins[area] as Array).append(player.position)
 		adv.on_area_loaded()
 	player.position = (adv.coins[area] as Array)[0]
 	adv.tick(0.016)
-	_check(adv.overlay_open and (adv.get("_phase_screen") as Control).visible, "com todas as moedas o nível termina")
+	_check(adv.overlay_open and (adv.get("_phase_screen") as Control).visible, "com os três objetivos o nível termina")
 	(adv.get("_phase_button") as Button).pressed.emit()
 	_check(adv.phase == 1 and adv.is_night() and not adv.is_raining(), "nível 2 é noturno")
 	var lt: PointLight2D = adv.get("_light")
@@ -627,7 +711,7 @@ func _adventure_tests(main: Node) -> void:
 		if absf(scy.aggro_mult - 1.25) > 0.001 or absf(scy.speed_mult - 1.0) > 0.001:
 			ag_ok = false
 	_check(ag_ok, "nível 4: escorpiões na velocidade do nível 2 e perseguem de mais longe")
-	_check(adv.get("_rain") != null and adv.get("_night_mod") != null and adv.get("_rain_mod") == null, "noite com chuva usa a escuridão da noite e a chuva por cima")
+	_check(adv.get("_rain") != null and adv.get("_ambient_mod") != null and adv.darkness >= 0.75, "noite com chuva usa o ambiente único escuro e a chuva por cima")
 	adv._invuln = 0.0
 	var hb := adv.health
 	adv._stung("vermelho")
@@ -734,6 +818,12 @@ func _adventure_tests(main: Node) -> void:
 	_check(ms.current_tab() == "estacionamento" and (ms.get("_map") as Minimap).dots.size() == (md["dots"] as Array).size(), "mapa troca de cenário e mostra os itens dele")
 	ms.close()
 	_check(not ms.is_open() and not bool(main.get("_paused")), "Voltar fecha o mapa e retoma o jogo")
+	_check(mm.visible == bool(main.get("_minimap_shown")), "fechar o mapa cheio volta ao estado anterior do minimapa")
+	if mm.visible:
+		main.call("_toggle_minimap")
+	main.open_map()
+	ms.close()
+	_check(not mm.visible and not bool(main.get("_minimap_shown")), "mapa cheio não força o minimapa escondido a aparecer")
 	# Escada: mais devagar e a personagem desce visualmente.
 	main.load_area("condominio", "inicio")
 	var st_r := Rect2(100, 586, 52, 26)
@@ -753,11 +843,11 @@ func _adventure_tests(main: Node) -> void:
 	for i in 40:
 		player.step(Vector2.ZERO, false, 1.0 / 60.0)
 	var spr: AnimatedSprite2D = player.get("_sprite")
-	_check(player.stair_progress() > 0.8 and spr.scale.x < 0.92 and spr.position.y > 3.0, "no pé da escada a personagem fica mais baixa e menor")
+	_check(player.stair_progress() > 0.8 and spr.scale.x < Walker.SPRITE_SCALE * 0.92 and spr.position.y > 3.0, "no pé da escada a personagem fica mais baixa e menor")
 	player.position = Vector2(630, 790)
 	for i in 40:
 		player.step(Vector2.ZERO, false, 1.0 / 60.0)
-	_check(absf(spr.scale.x - 1.0) < 0.02 and absf(spr.position.y) < 0.5, "fora da escada volta ao normal")
+	_check(absf(spr.scale.x - Walker.SPRITE_SCALE) < 0.02 and absf(spr.position.y) < 0.5, "fora da escada volta ao normal")
 	# Carros do estacionamento bloqueiam.
 	main.load_area("estacionamento", "sul")
 	var car_ok := true
@@ -870,7 +960,7 @@ func _adventure_tests(main: Node) -> void:
 	_check(darts_now.size() - nd == 5 and adv.cartridges == 1, "Espalhadora solta 5 dardos e gasta 1 cartucho")
 	var ang_ok := true
 	for dd: Dart in darts_now.slice(nd):
-		var base_dir := (player.position + Vector2(100, 0) - (player.position + Vector2(0, -12))).normalized()
+		var base_dir := (player.position + Vector2(100, 0) - (player.position + Vector2(0, -9))).normalized()
 		if absf(dd.velocity.angle_to(base_dir)) > deg_to_rad(21) or dd.max_range > 150.0:
 			ang_ok = false
 	_check(ang_ok, "dardos em leque de 40° e alcance curto")
@@ -1094,3 +1184,213 @@ func _rain_rule_tests(main: Node, adv: Adventure, player: Walker) -> void:
 	adv.start_phase(2)
 	adv._phase_complete()
 	_check(String((adv.get("_phase_text") as Label).text).find("bueiro") >= 0, "nível concluído avisa dos ralos do nível 4")
+
+
+## Coop online, mundo vivo e placar: estrutura e regras locais (rede é testada à parte).
+func _coop_living_tests(main: Node) -> void:
+	var adv: Adventure = main.get("adventure")
+	_check(main.get("coop_client") != null, "cliente coop existe")
+	_check(main.get("_room_screen") != null, "tela de sala existe")
+	_check(main.get("_scores_screen") != null, "tela de recordes existe")
+	_check(not bool(main.get("coop")), "solo continua sem coop")
+	# Mundo vivo: moradores no condomínio e faixas de carro só nas ruas.
+	main.load_area("condominio", "inicio")
+	var living: LivingWorld = main.get("living")
+	_check(living.resident_count() > 0, "moradores passeando no condomínio (%d)" % living.resident_count())
+	_check(living.lane_count() == 0, "sem carros dentro do condomínio")
+	# Balões dos moradores: frase da lista, sem repetir em sequência, com cooldown.
+	_check(Resident.PHRASES.size() >= 20, "moradores têm frases variadas (%d)" % Resident.PHRASES.size())
+	var last := -1
+	var no_repeat := true
+	for i in 40:
+		var idx := Resident.pick_phrase(last)
+		if idx == last or idx < 0 or idx >= Resident.PHRASES.size():
+			no_repeat = false
+		last = idx
+	_check(no_repeat, "frase sorteada não repete a anterior")
+	var npc: Resident = (living.get("_residents") as Array)[0]
+	npc.set("_was_near", false)
+	npc.set("_cooldown", 0.0)
+	var spoke := npc.update_bubble(0.016, npc.position + Vector2(40, 0), true)
+	_check(spoke and npc.bubble_visible() and npc.bubble_text() in Resident.PHRASES, "morador fala ao jogador chegar perto")
+	var first_text := npc.bubble_text()
+	npc.update_bubble(Resident.BUBBLE_SECONDS + 0.1, npc.position + Vector2(40, 0), true)
+	_check(not npc.bubble_visible(), "balão some sozinho")
+	_check(not npc.update_bubble(0.016, npc.position + Vector2(40, 0), true), "cooldown evita repetir com o jogador perto")
+	npc.update_bubble(Resident.COOLDOWN_SECONDS + 0.1, npc.position + Vector2(400, 0), true)
+	_check(npc.update_bubble(0.016, npc.position + Vector2(40, 0), true) and npc.bubble_text() != first_text, "depois de afastar e voltar, fala outra frase")
+	for area_id: String in ["oeste", "fundos", "direita", "estacionamento"]:
+		var spawn: String = (main.areas[area_id]["spawns"] as Dictionary).keys()[0]
+		main.load_area(area_id, spawn)
+		_check(living.resident_count() > 0, "moradores em %s" % area_id)
+		_check(living.lane_count() > 0, "faixas de carro na rua em %s" % area_id)
+	# Ciclo dia/noite: fase de dia escurece até o entardecer; noite é noite.
+	adv.start_phase(0)
+	adv.set("_ambient_t", Adventure.CYCLE_SECONDS * 0.5)
+	adv._update_ambient(0.0)
+	_check(adv.darkness > 0.3 and adv.darkness <= 0.45, "entardecer no nível de dia (%.2f)" % adv.darkness)
+	_check(not adv.is_night(), "entardecer ainda não é noite")
+	adv.start_phase(1)
+	_check(adv.is_night() and adv.darkness >= 0.75, "nível 2 continua noite")
+	# Pontuação e snapshot do anfitrião.
+	adv.start_phase(0)
+	adv.coins_got = 10
+	adv.kills = 4
+	adv.health = 80
+	_check(adv.current_score(false) == 10 * 10 + 4 * 25 + 100, "pontuação soma moedas, escorpiões e nível")
+	var snap := adv.world_snapshot()
+	_check(String(snap["t"]) == "world" and int(snap["coins_got"]) == 10, "snapshot do mundo leva o placar")
+	# Coleta confirmada pelo anfitrião.
+	var area_coins: Array = adv.coins[main.current_area]
+	if not area_coins.is_empty():
+		var before := adv.coins_got
+		adv.host_collect(String(main.current_area), area_coins[0])
+		_check(adv.coins_got == before + 1, "anfitrião confirma moeda coletada por convidado")
+	# Texto de compartilhar leva score e link.
+	var text := ScoreClient.share_text(1234, 2, "Sophia")
+	_check(text.find("1234") >= 0 and text.find("animavillage.pages.dev") >= 0, "texto de compartilhar com recorde e link")
+
+
+## Missões: resgate de gatos e encomendas perdidas.
+func _mission_tests(main: Node) -> void:
+	var adv: Adventure = main.get("adventure")
+	var player: Walker = main.get("_player")
+	# Cores distintas: pelo menos 6 variantes.
+	var names := VillageCat.variant_names()
+	var bodies := {}
+	for v: Dictionary in VillageCat.VARIANTS:
+		bodies[str(v["body"])] = true
+	_check(names.size() >= 6 and bodies.size() == names.size(), "gatos têm pelo menos 6 cores distintas")
+	# Quantidades por nível e uma encomenda por vez.
+	var expected := [[3, 2], [4, 3], [5, 4], [6, 5]]
+	for i in 4:
+		adv.start_phase(i)
+		var total_cats := 0
+		var seen_variants := {}
+		for area_id: String in adv.cats:
+			for c: Dictionary in adv.cats[area_id]:
+				total_cats += 1
+				seen_variants[int(c["variant"])] = true
+		_check(adv.cats_goal() == expected[i][0] and total_cats == expected[i][0],
+			"nível %d tem %d gatos" % [i + 1, expected[i][0]])
+		_check(seen_variants.size() == total_cats, "gatos do nível %d têm cores diferentes" % (i + 1))
+		_check(not (adv.cats.get("condominio", []) as Array).is_empty(),
+			"nível %d tem pelo menos um gato no Térreo" % (i + 1))
+		_check(adv.parcels_goal() == expected[i][1]
+			and String(adv.parcel.get("state", "")) == "waiting"
+			and int(adv.parcel.get("tower", 0)) >= 1 and int(adv.parcel.get("tower", 0)) <= 10,
+			"nível %d tem %d encomendas, uma esperando" % [i + 1, expected[i][1]])
+	_check(adv.towers.size() == 10, "dez torres de destino")
+	# Resgate incrementa e não conta duas vezes.
+	adv.start_phase(0)
+	var first_cat: Dictionary = {}
+	for area_id: String in adv.cats:
+		if not (adv.cats[area_id] as Array).is_empty():
+			first_cat = adv.cats[area_id][0]
+	_check(adv._rescue_cat(String(first_cat["id"]), first_cat["pos"], false) and adv.cats_got == 1,
+		"gato resgatado incrementa o contador")
+	_check(not adv._rescue_cat(String(first_cat["id"]), first_cat["pos"], false) and adv.cats_got == 1,
+		"mesmo gato não conta duas vezes")
+	# Encomenda: pegar mostra balão com a torre; próxima só após entregar.
+	adv.start_phase(0)
+	var tower := int(adv.parcel["tower"])
+	var parcel_area := String(adv.parcel["area"])
+	var dots: Array = adv.markers_for(parcel_area)["dots"]
+	_check(dots.any(func(d: Array) -> bool: return String(d[1]) == "encomenda"),
+		"encomenda perdida aparece no minimapa")
+	_check(adv._pick_parcel(player, "", true) and String(adv.parcel["state"]) == "carried",
+		"pegar a encomenda deixa o jogador carregando")
+	var bubble: SpeechBubble = adv.get("_carry_bubble")
+	_check(bubble != null and bubble.visible
+		and bubble.text().contains("Torre %d" % tower),
+		"balão sobre o jogador diz a torre de destino")
+	_check(not adv._pick_parcel(player, "", false), "não pega segunda encomenda carregando uma")
+	var tower_dots: Array = adv.markers_for("condominio")["dots"]
+	_check(tower_dots.any(func(d: Array) -> bool: return String(d[1]) == "torre"),
+		"torre de destino marcada no minimapa do Térreo")
+	# Torre errada não entrega.
+	var wrong := 1 if tower != 1 else 2
+	player.position = adv.tower_pos(wrong)
+	adv._tick_missions(0.016)
+	_check(adv.parcels_done == 0 and String(adv.parcel["state"]) == "carried",
+		"torre errada não aceita a encomenda")
+	# Torre certa entrega e só então a próxima aparece (outra torre).
+	player.position = adv.tower_pos(tower)
+	adv._tick_missions(0.016)
+	_check(adv.parcels_done == 1 and String(adv.parcel["state"]) == "waiting"
+		and int(adv.parcel["tower"]) != tower,
+		"entregar faz a próxima encomenda aparecer")
+	# Vitória exige moedas + gatos + encomendas.
+	adv.start_phase(0)
+	adv.banked_cats = 0
+	adv.banked_parcels = 0
+	adv.coins_got = adv.coins_goal()
+	adv.cats_got = adv.cats_goal()
+	adv.parcels_done = adv.parcels_goal() - 1
+	_check(not adv.objectives_complete() and not adv._check_objectives(),
+		"moedas e gatos sem encomendas não concluem o nível")
+	adv.parcels_done = adv.parcels_goal()
+	_check(adv.objectives_complete() and adv._check_objectives() and adv.banked_cats == adv.cats_goal(),
+		"os três objetivos completos concluem o nível")
+	# Pontuação das missões.
+	adv.start_phase(0)
+	adv.banked_coins = 0
+	adv.banked_kills = 0
+	adv.banked_cats = 0
+	adv.banked_parcels = 0
+	adv.coins_got = 0
+	adv.kills = 0
+	adv.cats_got = 2
+	adv.parcels_done = 1
+	_check(adv.current_score(false) == 2 * 50 + 75 + 100,
+		"pontuação soma gato +50 e encomenda +75")
+	# Coop: snapshot e confirmações do anfitrião.
+	adv.start_phase(0)
+	var snap := adv.world_snapshot()
+	_check((snap["cats"] as Array).size() == adv.cats_goal()
+		and String((snap["parcel"] as Dictionary)["state"]) == "waiting",
+		"snapshot leva gatos e encomenda")
+	var cat_area := ""
+	var cat_row: Dictionary = {}
+	for area_id: String in adv.cats:
+		if not (adv.cats[area_id] as Array).is_empty():
+			cat_area = area_id
+			cat_row = adv.cats[area_id][0]
+	adv.host_collect(cat_area, cat_row["pos"], "gato", "convidado1", {"id": String(cat_row["id"])})
+	_check(adv.cats_got == 1, "anfitrião confirma gato resgatado por convidado")
+	var p_area := String(adv.parcel["area"])
+	var p_tower := int(adv.parcel["tower"])
+	adv.host_collect(p_area, adv.parcel["pos"], "encomenda_pegar", "convidado1", {})
+	_check(String(adv.parcel["state"]) == "carried" and String(adv.parcel["carrier"]) == "convidado1",
+		"anfitrião confirma encomenda pega por convidado")
+	adv.host_collect("condominio", adv.tower_pos(p_tower), "encomenda_entregar", "convidado1",
+		{"tower": 1 if p_tower != 1 else 2})
+	_check(adv.parcels_done == 0, "anfitrião recusa entrega na torre errada")
+	adv.host_collect("condominio", adv.tower_pos(p_tower), "encomenda_entregar", "convidado1",
+		{"tower": p_tower})
+	_check(adv.parcels_done == 1 and String(adv.parcel["state"]) == "waiting",
+		"anfitrião confirma entrega e sorteia a próxima")
+	# Balão compacto: primeiro uso não explode e cabe em retrato/paisagem.
+	var win := main.get_window()
+	var longest := ""
+	for phrase: String in Resident.PHRASES:
+		if phrase.length() > longest.length():
+			longest = phrase
+	for win_size: Vector2i in [Vector2i(390, 844), Vector2i(844, 390)]:
+		win.size = win_size
+		main._relayout()
+		var npc := Resident.new()
+		main.add_child(npc)
+		npc.position = Vector2(600, 600)
+		npc.speak()
+		var b: SpeechBubble = npc.get("_bubble")
+		_check(b.bubble_size().y <= 80.0,
+			"primeiro balão não vira caixa gigante (%s)" % str(b.bubble_size()))
+		b.show_text(longest, 3.4)
+		var canvas_w := b.bubble_size().x * b.scale.x * 1.25
+		_check(canvas_w <= 0.7 * win.content_scale_size.x and b.bubble_size().y <= 80.0,
+			"balão da frase mais longa cabe em %s (%s)" % [str(win_size), str(b.bubble_size())])
+		npc.queue_free()
+	win.size = Vector2i(1280, 720)
+	main._relayout()
+	adv.start_phase(0)

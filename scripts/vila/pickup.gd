@@ -30,6 +30,9 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
+	if kind == "encomenda":
+		_draw_parcel()
+		return
 	if kind == "capa":
 		_draw_coat()
 		return
@@ -94,3 +97,32 @@ func _draw_coat() -> void:
 	draw_colored_polygon(PackedVector2Array([c + Vector2(4, -1), c + Vector2(7, -1), c + Vector2(8, 5), c + Vector2(5, 6)]), Color("e0a820"))
 	draw_rect(Rect2(c + Vector2(-2.5, -6), Vector2(5, 4)), Color("ffe27a"))
 	draw_arc(c + Vector2(0, -6), 3.2, PI, TAU, 8, Color("5b4630"), 1.4)
+
+
+## Encomenda perdida: caixa de papelão com fita, etiqueta e brilho pulsante.
+## Também é usada sobre a cabeça de quem está carregando.
+func _draw_parcel() -> void:
+	var pulse := 0.5 + 0.5 * sin(_t * 4.2)
+	var bob := sin(_t * 3.0) * 1.1
+	var c := Vector2(0, -8 + bob)
+	draw_circle(Vector2(0, 1), 7.0, Color(0, 0, 0, 0.28))
+	draw_circle(c, 15.0 + pulse * 2.0, Color(1.0, 0.8, 0.35, 0.13 + pulse * 0.08))
+	draw_arc(c, 15.0 + pulse * 2.0, 0, TAU, 24, Color(1.0, 0.85, 0.4, 0.35 + pulse * 0.3), 1.2)
+	# Caixa em leve perspectiva: tampa, frente e lateral.
+	var top := PackedVector2Array([c + Vector2(-9, -3), c + Vector2(-5, -8), c + Vector2(9, -8), c + Vector2(5, -3)])
+	var front := PackedVector2Array([c + Vector2(-9, -3), c + Vector2(5, -3), c + Vector2(5, 7), c + Vector2(-9, 7)])
+	var side := PackedVector2Array([c + Vector2(5, -3), c + Vector2(9, -8), c + Vector2(9, 2), c + Vector2(5, 7)])
+	draw_colored_polygon(front, Color("b98a52"))
+	draw_colored_polygon(side, Color("966f3e"))
+	draw_colored_polygon(top, Color("d3a568"))
+	# Fita adesiva cruzando a tampa e descendo na frente.
+	draw_line(c + Vector2(-2, -8), c + Vector2(-2, 7), Color("e8dcc0"), 3.0)
+	draw_line(c + Vector2(-7, -5.5), c + Vector2(7, -5.5), Color("e8dcc0", 0.85), 2.4)
+	# Etiqueta branca com linhas de endereço.
+	draw_rect(Rect2(c + Vector2(-7.5, 0.5), Vector2(7, 5.4)), Color("fff8ea"))
+	draw_line(c + Vector2(-6.4, 2.2), c + Vector2(-1.8, 2.2), Color("7a6a55"), 0.9)
+	draw_line(c + Vector2(-6.4, 3.8), c + Vector2(-3.0, 3.8), Color("7a6a55"), 0.9)
+	# Contorno.
+	var outline := PackedVector2Array([c + Vector2(-9, 7), c + Vector2(-9, -3), c + Vector2(-5, -8),
+		c + Vector2(9, -8), c + Vector2(9, 2), c + Vector2(5, 7), c + Vector2(-9, 7)])
+	draw_polyline(outline, Color("5f4126"), 1.2)

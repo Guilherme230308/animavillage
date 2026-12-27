@@ -1,7 +1,7 @@
 class_name Minimap
 extends Control
 ## Minimapa da tela atual: caminhos, saídas, personagem e destino.
-## Fica visível o tempo todo durante o jogo.
+## Começa escondido; o botão Mapa do HUD mostra/esconde (preferência salva).
 ## Clicar/tocar no minimapa pequeno pede o mapa em tela cheia.
 signal open_requested
 
@@ -88,8 +88,10 @@ func _draw() -> void:
 		var b := _to_map(Vector2(float(er[0]) + float(er[2]), float(er[1]) + float(er[3])))
 		var rr := Rect2(a, (b - a).max(Vector2(4, 4)))
 		rr = rr.grow(1.5)
-		draw_rect(rr, Color("f08a24"))
-		draw_rect(rr, Color(0.25, 0.12, 0.04), false, 1.0)
+		# Saída = porta verde (distinta da caixa marrom da encomenda).
+		draw_rect(rr, Color("2e9e5b"))
+		draw_rect(rr, Color(0.05, 0.2, 0.1), false, 1.0)
+		draw_circle(rr.get_center(), 1.4, Color("d8ffd8"))
 	if target_pos != Vector2.INF:
 		var tp := _to_map(target_pos)
 		draw_arc(tp, 4.0 + sin(_t * 6.0) * 1.0, 0, TAU, 16, Color("fff1c9"), 1.5)
@@ -122,10 +124,12 @@ func _marker(p: Vector2, kind: String, pulse: float = 0.0) -> void:
 			draw_circle(p + Vector2(1.8, -1.0), 1.9, Color("ff3b5c"))
 			draw_colored_polygon(PackedVector2Array([p + Vector2(-3.6, -0.6), p + Vector2(3.6, -0.6), p + Vector2(0, 3.6)]), Color("ff3b5c"))
 		"arma":
-			var r := Rect2(p - Vector2(3.5, 3.5), Vector2(7, 7))
-			draw_rect(r.grow(1.0), Color(1, 1, 1, 0.95))
-			draw_rect(r, Color("2f7ff0"))
-			draw_rect(Rect2(p - Vector2(2.5, 0.7), Vector2(5, 1.4)), Color("ff8a1a"))
+			# Lançador: corpo azul + cano laranja + cabo (forma de arma,
+			# não quadradinho genérico).
+			draw_rect(Rect2(p + Vector2(-4.6, -2.6), Vector2(7.4, 4.2)), Color(1, 1, 1, 0.95))
+			draw_rect(Rect2(p + Vector2(-3.8, -1.9), Vector2(5.8, 2.8)), Color("2f7ff0"))
+			draw_rect(Rect2(p + Vector2(2.0, -1.4), Vector2(3.2, 1.8)), Color("ff8a1a"))
+			draw_rect(Rect2(p + Vector2(-3.4, 0.9), Vector2(2.2, 3.4)), Color("2f7ff0"))
 		"soaker":
 			draw_circle(p + Vector2(0, 1.0), 3.6, dark)
 			draw_colored_polygon(PackedVector2Array([p + Vector2(0, -5.2), p + Vector2(3.2, 0.2), p + Vector2(-3.2, 0.2)]), dark)
@@ -152,6 +156,27 @@ func _marker(p: Vector2, kind: String, pulse: float = 0.0) -> void:
 			var lid := Color("c47a3a") if kind == "bueiro_tampado" else Color("8aa0b0")
 			draw_rect(Rect2(p - Vector2(3.6, 2.6), Vector2(7.2, 5.2)), dark)
 			draw_rect(Rect2(p - Vector2(2.8, 1.9), Vector2(5.6, 3.8)), lid)
+		"gato":
+			# Carinha de gato rosa com orelhas.
+			draw_colored_polygon(PackedVector2Array([p + Vector2(-3.6, -1.6), p + Vector2(-3.2, -4.6), p + Vector2(-0.8, -2.8)]), dark)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(3.6, -1.6), p + Vector2(3.2, -4.6), p + Vector2(0.8, -2.8)]), dark)
+			draw_circle(p, 3.6, dark)
+			draw_colored_polygon(PackedVector2Array([p + Vector2(-2.9, -1.8), p + Vector2(-2.6, -3.8), p + Vector2(-1.0, -2.4)]), Color("ff8fb0"))
+			draw_colored_polygon(PackedVector2Array([p + Vector2(2.9, -1.8), p + Vector2(2.6, -3.8), p + Vector2(1.0, -2.4)]), Color("ff8fb0"))
+			draw_circle(p, 2.8, Color("ff8fb0"))
+			draw_circle(p + Vector2(-1.1, -0.3), 0.55, dark)
+			draw_circle(p + Vector2(1.1, -0.3), 0.55, dark)
+		"encomenda":
+			var r := Rect2(p - Vector2(3.6, 3.0), Vector2(7.2, 6.0))
+			draw_rect(r.grow(1.0), dark)
+			draw_rect(r, Color("c99a5b"))
+			draw_line(p + Vector2(0, -3.0), p + Vector2(0, 3.0), Color("fff3d6"), 1.6)
+			draw_arc(p, 5.6 + pulse * 1.2, 0, TAU, 18, Color(1.0, 0.85, 0.4, 0.65), 1.2)
+		"torre":
+			# Alvo pulsante na torre de destino da encomenda.
+			draw_arc(p, 6.4 + pulse * 1.8, 0, TAU, 20, Color("ffd23a"), 1.8)
+			draw_arc(p, 3.6, 0, TAU, 16, Color("ff8a1a"), 1.6)
+			draw_circle(p, 1.7, Color("ffd23a"))
 		_:
 			var col := Color("ff2e1f") if kind == "vermelho" else Color("ff9a1a")
 			var sz := 4.6 + pulse * 0.8
@@ -169,10 +194,11 @@ func _legend() -> void:
 	var y0 := size.y - LEGEND_H - 2.0
 	var col := Color("fff1c9")
 	var dim := Color("cfd8c4")
-	var items := [["moeda", int(counts["moeda"]), int(counts["moeda_total"])],
-		["arma", int(counts["arma"]), int(counts["arma_total"])],
-		["vermelho", int(counts["escorpiao"]), int(counts["escorpiao_total"])]]
-	var w := (size.x - 12.0) / 3.0
+	var items := [["moeda", int(counts.get("moeda", 0)), int(counts.get("moeda_total", 0))],
+		["gato", int(counts.get("gato", 0)), int(counts.get("gato_total", 0))],
+		["encomenda", int(counts.get("encomenda", 0)), int(counts.get("encomenda_total", 0))],
+		["vermelho", int(counts.get("escorpiao", 0)), int(counts.get("escorpiao_total", 0))]]
+	var w := (size.x - 12.0) / items.size()
 	for k in items.size():
 		var x := 6.0 + w * k
 		_marker(Vector2(x + 6.0, y0 + 10.0), String(items[k][0]))

@@ -13,6 +13,9 @@ const CHARACTERS := [
 	{"id": "guilherme", "name": "Guilherme", "sheet": "res://assets/game/guilherme.png", "sheet_hd": "res://assets/game/guilherme_hd.png"},
 ]
 const ZOOM_MIN := 1.25
+## Visão inicial mais próxima do personagem (pedido do Guilherme); o jogador
+## ainda pode afastar até ZOOM_MIN e aproximar até ZOOM_MAX.
+const ZOOM_DEFAULT := 1.95
 const ZOOM_MAX := 4.0
 ## Trocar Arma e Atirar usam o mesmo retângulo no toque.
 const TOUCH_ACTION_SIZE := Vector2(124, 104)
@@ -34,7 +37,7 @@ var _start_button: Button
 var _resume_button: Button
 var _playing := false
 var _paused := false
-var _target_zoom := ZOOM_MIN
+var _target_zoom := ZOOM_DEFAULT
 var distance_walked := 0.0
 var _towers: Array[Dictionary] = []
 var areas: Dictionary = {}
@@ -75,6 +78,10 @@ var _stuck_t := 0.0
 var _marker: Node2D
 var _minimap: Minimap
 var _map_screen: MapScreen
+## Minimapa escondido por padrão; o botão Mapa mostra/esconde e a escolha fica salva.
+var _minimap_shown := false
+var _minimap_button: TouchButton
+const MINIMAP_BUTTON_SIZE := Vector2(140, 56)
 ## Dica temporária: onde a personagem está e um conselho, por cerca de 3 segundos.
 var _tip_panel: Panel
 var _tip_where: Label
@@ -85,6 +92,30 @@ var _tip_last := -1
 var _swap_buttons: Dictionary = {}
 var adventure: Adventure
 var _floor_img: Image
+## Coop online: cada um no seu celular, sala com código (host simula o mundo).
+var coop := false
+var online_mode := false
+var coop_client: CoopClient
+var _coop_toggle: Button
+var _scores_button: Button
+var _char_heading: Label
+var _ring1: Line2D
+var _remotes: Dictionary = {}
+var _room_screen: Control
+var _room_status: Label
+var _room_players_label: Label
+var _room_code_input: LineEdit
+var _room_start_button: Button
+var _room_share_button: Button
+var _state_timer := 0.0
+var _world_timer := 0.0
+var _pending_room_code := ""
+const REMOTE_COLORS := [Color("4ab8e8"), Color("7ae88a"), Color("e88ad8")]
+var living: LivingWorld
+var score_client: ScoreClient
+var _scores_screen: Control
+var _scores_online_label: Label
+var _scores_local_label: Label
 
 
 func _ready() -> void:
@@ -93,6 +124,23 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ensure_actions()
 	areas = JSON.parse_string(FileAccess.get_file_as_string(AREAS_PATH))
+	living = LivingWorld.new()
+	living.main = self
+	add_child(living)
+	score_client = ScoreClient.new()
+	add_child(score_client)
+	score_client.scores_loaded.connect(_on_scores_loaded)
+	score_client.scores_failed.connect(_on_scores_failed)
+	coop_client = CoopClient.new()
+	add_child(coop_client)
+	coop_client.room_created.connect(_on_room_created)
+	coop_client.joined.connect(_on_coop_joined)
+	coop_client.players_updated.connect(_on_coop_players)
+	coop_client.game_started.connect(_on_coop_game_started)
+	coop_client.message_received.connect(_on_coop_message)
+	coop_client.error_message.connect(_on_coop_error)
+	coop_client.disconnected.connect(_on_coop_disconnected)
+	_pending_room_code = CoopClient.room_code_from_url()
 	_build_world()
 	touch_mode = DisplayServer.is_touchscreen_available()
 	_build_ui()
@@ -138,14 +186,38 @@ func _build_world() -> void:
 	_player = Walker.new()
 	_player.walk_map = walk_map
 	_world.add_child(_player)
+	_ring1 = _make_ring(Color("e9a15b"), "Você")
+	_player.add_child(_ring1)
+	_ring1.visible = false
 
 	_camera = Camera2D.new()
-	_camera.zoom = Vector2.ONE * ZOOM_MIN
+	_camera.zoom = Vector2.ONE * ZOOM_DEFAULT
 	_camera.position_smoothing_enabled = true
 	_camera.position_smoothing_speed = 7.0
 	_player.add_child(_camera)
 	_camera.make_current()
 	load_area(START_AREA, START_SPAWN)
+
+
+func _make_ring(color: Color, text: String) -> Line2D:
+	var ring := Line2D.new()
+	var pts := PackedVector2Array()
+	for i in 25:
+		var a := TAU * float(i) / 24.0
+		pts.append(Vector2(cos(a) * 10.0, sin(a) * 4.0))
+	ring.points = pts
+	ring.width = 2.0
+	ring.default_color = color
+	ring.z_index = 30
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", 11)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_constant_override("outline_size", 4)
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	label.position = Vector2(-8, -40)
+	ring.add_child(label)
+	return ring
 
 
 ## Troca a tela atual: cenário, máscara de caminhos, torres e posição de chegada.
@@ -201,6 +273,11 @@ func load_area(id: String, spawn: String) -> void:
 		_update_hint()
 	if adventure != null:
 		adventure.on_area_loaded()
+	if living != null:
+		var excluded: Array = [character]
+		for rid: String in _remotes:
+			excluded.append(String(_remotes[rid]["character"]))
+		living.on_area_loaded(excluded)
 
 
 ## Garante o buscador de rotas da tela atual (clique para andar e escorpiões).
@@ -375,8 +452,11 @@ func _show_banner(text: String, hold: float = 1.6) -> void:
 	_area_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_area_banner.offset_left = 28
 	_area_banner.offset_right = -28
-	_area_banner.offset_top = 78
-	_area_banner.offset_bottom = 188
+	_area_banner.offset_top = 84
+	_area_banner.offset_bottom = 150
+	# Texto longo (início de nível) menor, para caber em 2 linhas sem
+	# sobrepor o HUD nem o toast (que começa em 156).
+	_area_banner.add_theme_font_size_override("font_size", 24 if text.length() > 42 else 34)
 	if _area_banner_tween != null:
 		_area_banner_tween.kill()
 	_area_banner.modulate.a = 1.0
@@ -572,16 +652,39 @@ func _build_ui() -> void:
 	_title_screen = t[0]
 	var tbox: VBoxContainer = t[1]
 	tbox.add_child(_label("ANIMA VILLAGE", 56, ACCENT))
-	tbox.add_child(_label("Junte as moedas espalhadas pelo condomínio e pelas ruas para passar de nível.", 20))
+	tbox.add_child(_label("Junte as moedas, resgate os gatos perdidos e entregue as encomendas na torre certa para passar de nível.", 20))
 	tbox.add_child(_label("Armas: Nerf (dardos), Super Soaker (molha e deixa lento) e Espalhadora (cinco dardos em leque).", 16, Color("cfd8c4")))
-	_title_rules = _label("Nível 1 · dia fácil: moedas, escorpiões e o Nerf. Nível 2 · noite: a lanterna ilumina pouco e entra a Espalhadora. Nível 3 · chuva de dia: poças deixam 30% mais lento, o chão bege e terracota escorrega (a grama não), dardos molhados perdem alcance, e sob a marquise ou a torre coberta não chove (+5% de vida). Uma capa de chuva. Nível 4 · noite de chuva: escorpiões saem dos ralos — tampe os bueiros. O relâmpago revela os escorpiões e o raio cai no círculo. A escada oeste leva às ruas.", 15, Color("cfd8c4"))
+	_title_rules = _label("Em cada nível: moedas, gatos para resgatar e encomendas para entregar na torre do balão (uma por vez). Nível 1 · dia fácil: escorpiões e o Nerf. Nível 2 · noite: a lanterna ilumina pouco e entra a Espalhadora. Nível 3 · chuva de dia: poças deixam 30% mais lento, o chão bege e terracota escorrega (a grama não), dardos molhados perdem alcance, e sob a marquise ou a torre coberta não chove (+5% de vida). Uma capa de chuva. Nível 4 · noite de chuva: escorpiões saem dos ralos — tampe os bueiros. O relâmpago revela os escorpiões e o raio cai no círculo. A escada oeste leva às ruas.", 15, Color("cfd8c4"))
 	tbox.add_child(_title_rules)
 	_controls_label = _label("", 15, Color("cfd8c4"))
 	tbox.add_child(_controls_label)
 	_char_block = VBoxContainer.new()
 	_char_block.add_theme_constant_override("separation", 16)
 	tbox.add_child(_char_block)
-	_char_block.add_child(_label("Escolha com quem jogar:", 20, ACCENT))
+	_char_heading = _label("Escolha com quem jogar:", 20, ACCENT)
+	_char_block.add_child(_char_heading)
+	var coop_row := HBoxContainer.new()
+	coop_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	coop_row.add_theme_constant_override("separation", 18)
+	_char_block.add_child(coop_row)
+	# Mesmo estilo dos demais botões; toggle aceso mostra o modo com amigos ativo.
+	_coop_toggle = _make_button("Jogar com amigos (online)")
+	_coop_toggle.toggle_mode = true
+	_coop_toggle.custom_minimum_size = Vector2(330, 52)
+	_coop_toggle.add_theme_font_size_override("font_size", 20)
+	var coop_active := StyleBoxFlat.new()
+	coop_active.bg_color = Color("8a5a2b")
+	coop_active.border_color = Color("fff1c9")
+	coop_active.set_border_width_all(3)
+	coop_active.set_corner_radius_all(8)
+	_coop_toggle.add_theme_stylebox_override("pressed", coop_active)
+	_coop_toggle.add_theme_color_override("font_pressed_color", Color("ffffff"))
+	_coop_toggle.toggled.connect(_on_coop_toggled)
+	coop_row.add_child(_coop_toggle)
+	_scores_button = _make_button("Recordes")
+	_scores_button.custom_minimum_size = Vector2(170, 52)
+	_scores_button.pressed.connect(_open_scores)
+	coop_row.add_child(_scores_button)
 	var row := GridContainer.new()
 	row.columns = 3
 	row.add_theme_constant_override("h_separation", 14)
@@ -645,9 +748,19 @@ func _build_ui() -> void:
 	to_menu.pressed.connect(_back_to_title)
 	pbox.add_child(to_menu)
 
+	_build_scores_screen()
+	_build_room_screen()
+
+	_minimap_shown = SaveStore.get_minimap_visible()
 	_minimap = Minimap.new()
 	_minimap.open_requested.connect(open_map)
 	add_child(_minimap)
+	# Botão Mapa fora da camada touch: precisa funcionar também no desktop.
+	_minimap_button = TouchButton.new("", MINIMAP_BUTTON_SIZE)
+	_minimap_button.font_size = 18
+	_minimap_button.tapped.connect(_toggle_minimap)
+	add_child(_minimap_button)
+	_update_minimap_button()
 	_build_tip_panel()
 	_map_screen = MapScreen.new()
 	_map_screen.main = self
@@ -669,6 +782,287 @@ func _build_ui() -> void:
 	add_child(_fade)
 	if _area_banner != null:
 		move_child(_area_banner, get_child_count() - 1)
+
+
+func _build_scores_screen() -> void:
+	var sc: Array = _centered_panel()
+	_scores_screen = sc[0]
+	var box: VBoxContainer = sc[1]
+	box.add_child(_label("Recordes", 40, ACCENT))
+	box.add_child(_label("Placar online", 20, ACCENT))
+	_scores_online_label = _label("Carregando…", 16)
+	box.add_child(_scores_online_label)
+	box.add_child(_label("Neste aparelho", 20, ACCENT))
+	_scores_local_label = _label("—", 16)
+	box.add_child(_scores_local_label)
+	var share_btn := _make_button("Compartilhar recorde")
+	share_btn.pressed.connect(_share_best_record)
+	box.add_child(share_btn)
+	var back := _make_button("Voltar")
+	back.pressed.connect(func() -> void: _scores_screen.visible = false)
+	box.add_child(back)
+	_scores_screen.visible = false
+
+
+func _open_scores() -> void:
+	_scores_screen.visible = true
+	_scores_online_label.text = "Carregando placar online…"
+	var store := get_node_or_null(^"/root/SaveStore")
+	var rows: Array = store.get_leaderboard() if store != null else []
+	if rows.is_empty():
+		_scores_local_label.text = "Nenhuma partida registrada ainda. Jogue e faça seu recorde!"
+	else:
+		var lines: Array[String] = []
+		for i in mini(rows.size(), 5):
+			var r: Dictionary = rows[i]
+			lines.append("%d. %s — %d pontos (nível %d)" % [i + 1, String(r.get("name", "?")), int(r.get("score", 0)), int(r.get("stage", 1))])
+		_scores_local_label.text = "\n".join(lines)
+	score_client.fetch_scores(10)
+
+
+func _on_scores_loaded(rows: Array) -> void:
+	if rows.is_empty():
+		_scores_online_label.text = "Ninguém no placar ainda — seja o primeiro!"
+		return
+	var lines: Array[String] = []
+	for i in mini(rows.size(), 10):
+		var r: Dictionary = rows[i]
+		var coop_mark := " (coop)" if bool(r.get("coop", false)) else ""
+		lines.append("%d. %s — %d pontos (nível %d)%s" % [i + 1, String(r.get("name", "?")), int(r.get("score", 0)), int(r.get("stage", 1)), coop_mark])
+	_scores_online_label.text = "\n".join(lines)
+
+
+func _on_scores_failed(message: String) -> void:
+	_scores_online_label.text = message + " O placar deste aparelho continua valendo."
+
+
+func _share_best_record() -> void:
+	var store := get_node_or_null(^"/root/SaveStore")
+	var rows: Array = store.get_leaderboard() if store != null else []
+	if rows.is_empty():
+		_scores_local_label.text = "Jogue uma partida primeiro para ter um recorde para compartilhar."
+		return
+	var best: Dictionary = rows[0]
+	ScoreClient.share_record(int(best.get("score", 0)), int(best.get("stage", 1)), _character_name(character))
+
+
+func _on_coop_toggled(on: bool) -> void:
+	online_mode = on
+	_coop_toggle.text = "Jogar com amigos (online) - ativo" if on else "Jogar com amigos (online)"
+	_char_heading.text = "Jogar com amigos: escolha seu personagem" if on else "Escolha com quem jogar:"
+	_update_hint()
+
+
+# ---------------------------------------------------------------- coop online (salas)
+
+func _build_room_screen() -> void:
+	var sc: Array = _centered_panel()
+	_room_screen = sc[0]
+	var box: VBoxContainer = sc[1]
+	box.add_child(_label("Jogar com amigos", 40, ACCENT))
+	box.add_child(_label("Crie uma sala e mande o código (ou o link) para até 3 amigos entrarem, cada um no seu celular.", 16, Color("cfd8c4")))
+	var create_btn := _make_button("Criar sala")
+	create_btn.pressed.connect(_create_room)
+	box.add_child(create_btn)
+	box.add_child(_label("— ou entre com um código —", 15, Color("cfd8c4")))
+	_room_code_input = LineEdit.new()
+	_room_code_input.placeholder_text = "Código da sala (ex.: ABC234)"
+	_room_code_input.max_length = 6
+	_room_code_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_room_code_input.add_theme_font_size_override("font_size", 22)
+	_room_code_input.custom_minimum_size = Vector2(280, 48)
+	box.add_child(_room_code_input)
+	var join_btn := _make_button("Entrar na sala")
+	join_btn.pressed.connect(_join_room_from_input)
+	box.add_child(join_btn)
+	_room_status = _label("", 16, ACCENT)
+	box.add_child(_room_status)
+	_room_players_label = _label("", 16)
+	box.add_child(_room_players_label)
+	_room_share_button = _make_button("Compartilhar convite")
+	_room_share_button.visible = false
+	_room_share_button.pressed.connect(_share_room_invite)
+	box.add_child(_room_share_button)
+	_room_start_button = _make_button("Iniciar partida (nível 1)")
+	_room_start_button.visible = false
+	_room_start_button.pressed.connect(func() -> void: coop_client.start_game(0))
+	box.add_child(_room_start_button)
+	var back := _make_button("Voltar")
+	back.pressed.connect(_leave_room)
+	box.add_child(back)
+	_room_screen.visible = false
+
+
+func _open_room_screen() -> void:
+	_room_screen.visible = true
+	if _pending_room_code != "":
+		_room_code_input.text = _pending_room_code
+		_room_status.text = "Você foi convidado para a sala %s. Toque em Entrar na sala!" % _pending_room_code
+	else:
+		_room_status.text = "Jogando com %s. Crie uma sala ou entre com um código." % _character_name(character)
+
+
+func _create_room() -> void:
+	_room_status.text = "Criando sala…"
+	coop_client.create_room(_character_name(character), character)
+
+
+func _join_room_from_input() -> void:
+	var code := _room_code_input.text.strip_edges().to_upper()
+	if code.length() < 4:
+		_room_status.text = "Digite o código da sala que seu amigo mandou."
+		return
+	_room_status.text = "Entrando na sala %s…" % code
+	coop_client.join_room(code, _character_name(character), character)
+
+
+func _leave_room() -> void:
+	coop_client.leave()
+	coop = false
+	_room_screen.visible = false
+	_room_start_button.visible = false
+	_room_share_button.visible = false
+	_room_players_label.text = ""
+
+
+func _share_room_invite() -> void:
+	var link := "https://animavillage.pages.dev/?sala=" + coop_client.room_code
+	var text := "Vem jogar Anima Village comigo! Entre na sala %s: %s" % [coop_client.room_code, link]
+	if OS.has_feature("web"):
+		var js := "(function(){var text=" + JSON.stringify(text) + ";var url=" + JSON.stringify(link) \
+			+ ";if(navigator.share){navigator.share({title:'Anima Village',text:text,url:url}).catch(function(){});}" \
+			+ "else{if(navigator.clipboard){navigator.clipboard.writeText(text).catch(function(){});}" \
+			+ "window.open('https://wa.me/?text='+encodeURIComponent(text),'_blank');}})()"
+		JavaScriptBridge.eval(js)
+	else:
+		DisplayServer.clipboard_set(text)
+		OS.shell_open("https://wa.me/?text=" + text.uri_encode())
+
+
+func _on_room_created(code: String) -> void:
+	_room_status.text = "Sala %s criada! Compartilhe o convite e aguarde os amigos." % code
+
+
+func _on_coop_joined(welcome: Dictionary) -> void:
+	_refresh_room_ui()
+	_sync_remote_avatars()
+	if bool(welcome.get("started", false)):
+		_on_coop_game_started(int(welcome.get("phase", 0)))
+
+
+func _on_coop_players(_players: Array, _started: bool, _phase: int) -> void:
+	_refresh_room_ui()
+	_sync_remote_avatars()
+
+
+func _refresh_room_ui() -> void:
+	if _room_screen == null:
+		return
+	var lines: Array[String] = []
+	for p: Dictionary in coop_client.players:
+		var mark := " (anfitrião)" if bool(p.get("host", false)) else ""
+		var me := " — você" if String(p.get("id", "")) == coop_client.my_id else ""
+		lines.append("• %s%s%s" % [String(p.get("name", "?")), mark, me])
+	_room_players_label.text = "Na sala %s:\n%s" % [coop_client.room_code, "\n".join(lines)] if not lines.is_empty() else ""
+	_room_share_button.visible = coop_client.my_id != ""
+	_room_start_button.visible = coop_client.is_host and not coop_client.started
+	if coop_client.my_id != "" and not coop_client.is_host and not coop_client.started:
+		_room_status.text = "Você entrou! Aguardando o anfitrião iniciar a partida…"
+	elif coop_client.is_host and not coop_client.started:
+		_room_status.text = "Sala %s: quando todos entrarem, toque em Iniciar partida." % coop_client.room_code
+
+
+func _on_coop_game_started(phase_idx: int) -> void:
+	_room_screen.visible = false
+	coop = true
+	_sync_remote_avatars()
+	_start(character, phase_idx)
+
+
+func _on_coop_error(message: String) -> void:
+	if _room_screen != null and _room_screen.visible:
+		_room_status.text = message
+	elif adventure != null and _playing:
+		adventure._show_toast(message, 2.6)
+
+
+func _on_coop_disconnected() -> void:
+	if _playing and coop:
+		adventure._show_toast("Conexão com a sala encerrada. Você continua jogando sozinho.", 3.0)
+	coop = false
+	_clear_remotes()
+
+
+func remote_walkers() -> Array:
+	var out: Array = []
+	for id: String in _remotes:
+		var w: Walker = _remotes[id]["walker"]
+		if is_instance_valid(w) and w.visible:
+			out.append(w)
+	return out
+
+
+func _clear_remotes() -> void:
+	for id: String in _remotes:
+		var w: Walker = _remotes[id]["walker"]
+		if is_instance_valid(w):
+			w.queue_free()
+	_remotes.clear()
+
+
+func _sync_remote_avatars() -> void:
+	var seen := {}
+	for p: Dictionary in coop_client.players:
+		var id := String(p.get("id", ""))
+		if id == "" or id == coop_client.my_id:
+			continue
+		seen[id] = true
+		if not _remotes.has(id):
+			var w := Walker.new()
+			w.walk_map = walk_map
+			w.position = _player.position + Vector2(30, 0)
+			w.visible = false
+			_world.add_child(w)
+			for c: Dictionary in CHARACTERS:
+				if String(c["id"]) == String(p.get("character", "")):
+					w.set_sheet(String(c["sheet"]))
+			var color: Color = REMOTE_COLORS[_remotes.size() % REMOTE_COLORS.size()]
+			w.add_child(_make_ring(color, String(p.get("name", "Amigo"))))
+			_remotes[id] = {"walker": w, "character": String(p.get("character", "")),
+				"name": String(p.get("name", "Amigo")), "area": "", "target": w.position,
+				"facing": "down", "moving": false}
+			adventure.attach_coop_light(w)
+	for id: String in _remotes.keys():
+		if not seen.has(id):
+			(_remotes[id]["walker"] as Walker).queue_free()
+			_remotes.erase(id)
+
+
+func _on_coop_message(msg: Dictionary) -> void:
+	var from_id := String(msg.get("from", ""))
+	match String(msg.get("t", "")):
+		"state":
+			if _remotes.has(from_id):
+				var r: Dictionary = _remotes[from_id]
+				r["area"] = String(msg.get("area", ""))
+				r["target"] = Vector2(float(msg.get("x", 0.0)), float(msg.get("y", 0.0)))
+				r["facing"] = String(msg.get("facing", "down"))
+				r["moving"] = bool(msg.get("moving", false))
+		"world":
+			if adventure != null and coop and not coop_client.is_host:
+				adventure.apply_world_snapshot(msg)
+		"shoot":
+			if adventure != null and coop and coop_client.is_host and _remotes.has(from_id):
+				adventure.shoot(Vector2(float(msg.get("tx", 0.0)), float(msg.get("ty", 0.0))),
+					_remotes[from_id]["walker"])
+		"collect":
+			if adventure != null and coop and coop_client.is_host:
+				adventure.host_collect(String(msg.get("area", "")),
+					Vector2(float(msg.get("x", 0.0)), float(msg.get("y", 0.0))),
+					String(msg.get("kind", "moeda")), from_id, msg)
+		"event":
+			if adventure != null and coop and not coop_client.is_host:
+				adventure.apply_host_event(msg)
 
 
 func _build_phase_picker(tbox: VBoxContainer) -> void:
@@ -730,6 +1124,10 @@ func _close_phase_picker() -> void:
 
 func _on_title_character(cid: String) -> void:
 	AudioDirector.unlock_audio()
+	if online_mode:
+		select_character(cid)
+		_open_room_screen()
+		return
 	if cid == "sophia" or cid == "luiza":
 		select_character(cid)
 		_open_phase_picker()
@@ -755,9 +1153,11 @@ func _update_hint() -> void:
 		b.queue_redraw()
 	if _controls_label != null:
 		if touch_mode:
-			_controls_label.text = "No celular: toque no chão para ir até lá (dois toques: correr), ou toque num escorpião para atirar nele. Arraste na metade direita para andar com o direcional. O botão Atirar mira no escorpião mais próximo."
+			_controls_label.text = "No celular: toque no chão para ir até lá (dois toques: correr), ou toque num escorpião para atirar nele. Arraste na metade esquerda para andar com o direcional; os botões de ação ficam à direita. O botão Atirar mira no escorpião mais próximo. O botão Mapa mostra e esconde o minimapa."
+		elif online_mode:
+			_controls_label.text = "Com amigos: crie uma sala, compartilhe o código/link e cada um joga no seu celular. Moedas, vida e placar são compartilhados."
 		else:
-			_controls_label.text = "Clique no chão para andar (duplo: correr)  ·  Clique num escorpião para atirar nele  ·  Setas/WASD: andar  ·  Shift: correr\nEspaço ou F: atirar no escorpião mais próximo  ·  Botão direito: atirar para onde apontar\nM: caminhos  ·  Roda do mouse ou +/−: zoom  ·  Esc: pausar"
+			_controls_label.text = "Clique no chão para andar (duplo: correr)  ·  Clique num escorpião para atirar nele  ·  Setas/WASD: andar  ·  Shift: correr\nEspaço ou F: atirar no escorpião mais próximo  ·  Botão direito: atirar para onde apontar\nM: caminhos  ·  Botão Mapa: minimapa  ·  Roda do mouse ou +/−: zoom  ·  Esc: pausar"
 
 
 func _build_touch_ui() -> void:
@@ -830,6 +1230,14 @@ func _relayout() -> void:
 		for b: Button in _character_buttons.values():
 			b.custom_minimum_size = Vector2(btn_w, 46 if not narrow else 42)
 			b.add_theme_font_size_override("font_size", 22 if not narrow else 18)
+	if _coop_toggle != null and _scores_button != null:
+		# Amigos + Recordes cabem lado a lado também no celular em pé.
+		var row_w := minf(518.0, panel_w)
+		var coop_w := floorf((row_w - 18.0) * 0.64)
+		_coop_toggle.custom_minimum_size = Vector2(coop_w, 52)
+		_coop_toggle.add_theme_font_size_override("font_size", 20 if coop_w >= 300.0 else 16)
+		_scores_button.custom_minimum_size = Vector2(row_w - 18.0 - coop_w, 52)
+		_scores_button.add_theme_font_size_override("font_size", 22 if row_w >= 500.0 else 17)
 	if adventure != null:
 		adventure.relayout(vs, 0.0)
 	_place_area_below_stats()
@@ -841,9 +1249,34 @@ func _relayout() -> void:
 			_minimap.apply_max_side(200.0)
 			_minimap.position = vs - _minimap.size - Vector2(18.0, 18.0)
 		_layout_touch_buttons(vs)
+	_layout_minimap_button(vs)
 	if _tip_panel != null and _tip_panel.visible:
 		_place_tip(vs)
 	_update_hint()
+	_refresh_touch_visibility()
+
+
+## Botão Mapa no canto superior direito: abaixo da pausa no toque, no canto no desktop.
+## Nunca fica atrás do minimapa (embaixo à esquerda no toque, embaixo à direita no desktop).
+func _layout_minimap_button(vs: Vector2) -> void:
+	if _minimap_button == null:
+		return
+	var m := 24.0
+	var y := m + 60.0 + 12.0 if touch_mode else m
+	_minimap_button.position = Vector2(vs.x - m - _minimap_button.size.x, y)
+
+
+func _update_minimap_button() -> void:
+	if _minimap_button == null:
+		return
+	_minimap_button.text = "Ocultar mapa" if _minimap_shown else "Mostrar mapa"
+	_minimap_button.queue_redraw()
+
+
+func _toggle_minimap() -> void:
+	_minimap_shown = not _minimap_shown
+	SaveStore.set_minimap_visible(_minimap_shown)
+	_update_minimap_button()
 	_refresh_touch_visibility()
 
 
@@ -879,59 +1312,42 @@ func _layout_desktop_controls(vs: Vector2, m: float) -> void:
 			sw.position = Vector2(shoot.position.x - 12 - sw.size.x, shoot.position.y + shoot.size.y - sw.size.y)
 
 
-## Toque: Trocar Arma e Atirar ao lado do direcional.
+## Toque: direcional à esquerda; Trocar Arma e Atirar à direita, para o outro polegar.
 func _layout_mobile_controls(vs: Vector2, m: float) -> void:
 	var gap := 16.0
 	var weapon: TouchButton = _touch_buttons["weapon"]
 	var shoot: TouchButton = _touch_buttons["shoot"]
-	var stick := Rect2(
-		vs.x - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0,
-		vs.y - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0,
-		TouchJoystick.RADIUS * 2.0,
-		TouchJoystick.RADIUS * 2.0)
-	var y := stick.position.y + (stick.size.y - weapon.size.y) * 0.5
-	var x := stick.position.x - gap - weapon.size.x - gap - shoot.size.x
-	weapon.position = Vector2(x, y)
-	shoot.position = Vector2(x + weapon.size.x + gap, y)
-	var joy_top := minf(stick.position.y, weapon.position.y)
+	shoot.position = Vector2(vs.x - m - shoot.size.x, vs.y - m - shoot.size.y)
+	weapon.position = Vector2(shoot.position.x - gap - weapon.size.x, shoot.position.y)
 	var paths: TouchButton = _touch_buttons["paths"]
 	var zin: TouchButton = _touch_buttons["zoom_in"]
 	var zout: TouchButton = _touch_buttons["zoom_out"]
 	var pause: TouchButton = _touch_buttons["pause"]
-	paths.position = Vector2(vs.x - m - paths.size.x, joy_top - m - paths.size.y)
+	paths.position = Vector2(vs.x - m - paths.size.x, shoot.position.y - gap - paths.size.y)
 	zin.position = Vector2(vs.x - m - zin.size.x, paths.position.y - gap - zin.size.y)
 	zout.position = Vector2(zin.position.x - 14.0 - zout.size.x, zin.position.y)
 	pause.position = Vector2(vs.x - m - pause.size.x, m)
 
 
-## Toque: minimapa embaixo à esquerda. Se os botões ao lado do direcional ocupam esse canto, ele sobe e encolhe até caber.
+## Toque: minimapa no topo à esquerda, abaixo do status (embaixo à esquerda fica o
+## direcional). Encolhe até caber entre o status e o direcional.
 func _settle_touch_minimap(vs: Vector2) -> void:
 	if _minimap == null:
-		return
-	_minimap.apply_max_side(200.0)
-	_minimap.position = Vector2(18.0, vs.y - _minimap.size.y - 18.0)
-	if not _minimap_hits_controls():
 		return
 	var top := 8.0
 	if adventure != null and adventure._stats != null and adventure._stats.visible:
 		top = adventure._stats.position.y + adventure._stats.size.y + 8.0
 	if _hud != null and _hud.visible:
 		top = maxf(top, _hud.get_combined_minimum_size().y + 8.0)
-	var bottom := _action_row_top() - 8.0
-	var room_h := maxf(110.0, bottom - top)
+	var stick_top := vs.y - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0
+	var room_h := maxf(110.0, stick_top - 8.0 - top)
 	var chrome_y := 34.0 + Minimap.LEGEND_H
 	_minimap.apply_max_side(clampf(room_h - chrome_y, 72.0, 200.0))
-	var y := bottom - _minimap.size.y
-	if y < top:
-		y = top
-	_minimap.position = Vector2(18.0, y)
+	_minimap.position = Vector2(18.0, top)
 	var guard := 0
 	while _minimap_hits_controls() and _minimap.max_side > 72.0 and guard < 10:
 		_minimap.apply_max_side(_minimap.max_side - 14.0)
-		y = bottom - _minimap.size.y
-		if y < top:
-			y = top
-		_minimap.position = Vector2(18.0, y)
+		_minimap.position = Vector2(18.0, top)
 		guard += 1
 
 
@@ -954,9 +1370,11 @@ func _minimap_hits_controls() -> bool:
 		var b: Control = _touch_buttons[key]
 		if box.intersects(Rect2(b.position, b.size)):
 			return true
+	if _minimap_button != null and box.intersects(Rect2(_minimap_button.position, _minimap_button.size)):
+		return true
 	var vs := Vector2(get_window().content_scale_size)
 	var stick := Rect2(
-		vs.x - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0,
+		TouchJoystick.EDGE,
 		vs.y - TouchJoystick.EDGE - TouchJoystick.RADIUS * 2.0,
 		TouchJoystick.RADIUS * 2.0,
 		TouchJoystick.RADIUS * 2.0)
@@ -1013,7 +1431,8 @@ func _tip_lines() -> PackedStringArray:
 		lines.append("Toque no chão para caminhar até lá; toque duas vezes para correr. Toque num escorpião para atirar nele.")
 	else:
 		lines.append("Clique no chão para caminhar até lá; clique duas vezes para correr. Clique num escorpião para atirar nele.")
-	lines.append("Junte as moedas da fase. A vida, a arma e as moedas ficam no canto superior esquerdo.")
+	lines.append("Junte as moedas, resgate os gatos e entregue as encomendas. Os contadores ficam no canto superior esquerdo.")
+	lines.append("Pegou uma encomenda? O balão diz a torre: entregue no Térreo para a próxima aparecer.")
 	lines.append("O Nerf dispara um dardo. Pegue outro lançador no mapa para recarregar.")
 	lines.append("A Super Soaker molha e deixa o escorpião lento. Encha o tanque na piscina ou na fonte do Térreo.")
 	var phase := 0 if adventure == null else adventure.phase
@@ -1070,6 +1489,10 @@ func _place_tip(vs: Vector2) -> void:
 		spots.append(Vector2(stats_r.end.x + 10.0, stats_r.end.y + 8.0))
 	if _hud != null:
 		spots.append(Vector2((vs.x - w) * 0.5, _hud.get_combined_minimum_size().y + 8.0))
+	if _minimap != null and _minimap.visible:
+		spots.append(Vector2(_minimap.position.x + _minimap.size.x + 10.0, stats_r.end.y + 8.0))
+	spots.append(Vector2((vs.x - w) * 0.5, stats_r.end.y + 8.0))
+	spots.append(Vector2(14.0, stats_r.end.y + 8.0))
 	spots.append(Vector2(vs.x - w - 14.0, 14.0))
 	spots.append(Vector2(14.0, vs.y * 0.38))
 	for spot in spots:
@@ -1079,6 +1502,16 @@ func _place_tip(vs: Vector2) -> void:
 		_tip_panel.position = p
 		if not _tip_blocked():
 			return
+	# Tela apertada: varre a grade atrás de um canto livre antes de desistir.
+	var scan_y := 8.0
+	while scan_y <= vs.y - h - 8.0:
+		var scan_x := 8.0
+		while scan_x <= vs.x - w - 8.0:
+			_tip_panel.position = Vector2(scan_x, scan_y)
+			if not _tip_blocked():
+				return
+			scan_x += 16.0
+		scan_y += 16.0
 	_tip_panel.position = Vector2(clampf((vs.x - w) * 0.5, 8.0, maxf(8.0, vs.x - w - 8.0)), clampf(vs.y * 0.34, 8.0, maxf(8.0, vs.y - h - 8.0)))
 
 
@@ -1088,6 +1521,8 @@ func _tip_blocked() -> bool:
 		if tip.intersects(Rect2(adventure._stats.position, adventure._stats.size).grow(6.0)):
 			return true
 	if _minimap != null and _minimap.visible and tip.intersects(Rect2(_minimap.position, _minimap.size).grow(6.0)):
+		return true
+	if _minimap_button != null and _minimap_button.visible and tip.intersects(Rect2(_minimap_button.position, _minimap_button.size).grow(4.0)):
 		return true
 	if _hud != null and _hud.visible and tip.intersects(Rect2(_hud.position, _hud.get_combined_minimum_size()).grow(4.0)):
 		return true
@@ -1126,7 +1561,9 @@ func _refresh_touch_visibility() -> void:
 	var overlay := adventure != null and adventure.overlay_open
 	_touch_layer.visible = touch_mode and _playing and not _paused and not overlay
 	if _minimap != null:
-		_minimap.visible = _playing and not _paused and not overlay
+		_minimap.visible = _playing and not _paused and not overlay and _minimap_shown
+	if _minimap_button != null:
+		_minimap_button.visible = _playing and not _paused and not overlay
 	if adventure != null and adventure._stats != null:
 		adventure._stats.visible = _playing and adventure.active
 	if not _touch_layer.visible and _joystick != null:
@@ -1156,11 +1593,18 @@ func _open_pause() -> void:
 func _show_title() -> void:
 	_playing = false
 	_paused = false
+	if _ring1 != null:
+		_ring1.visible = false
+	_clear_remotes()
+	if _scores_screen != null:
+		_scores_screen.visible = false
+	if _room_screen != null:
+		_room_screen.visible = false
 	_title_screen.visible = true
 	_pause_screen.visible = false
 	_hud.visible = false
-	_target_zoom = ZOOM_MIN
-	_camera.zoom = Vector2.ONE * ZOOM_MIN
+	_target_zoom = ZOOM_DEFAULT
+	_camera.zoom = Vector2.ONE * ZOOM_DEFAULT
 	_set_phase_picker(false)
 	if _tip_panel != null:
 		_tip_panel.visible = false
@@ -1179,6 +1623,8 @@ func restart_phase() -> void:
 
 
 func _start(char_id: String = "", phase_idx: int = 0) -> void:
+	if not online_mode:
+		coop = false
 	if char_id != "":
 		select_character(char_id)
 	_set_phase_picker(false)
@@ -1187,10 +1633,19 @@ func _start(char_id: String = "", phase_idx: int = 0) -> void:
 	_title_screen.visible = false
 	_pause_screen.visible = false
 	_hud.visible = false
-	_target_zoom = ZOOM_MIN
-	_camera.zoom = Vector2.ONE * ZOOM_MIN
+	_target_zoom = ZOOM_DEFAULT
+	_camera.zoom = Vector2.ONE * ZOOM_DEFAULT
+	_setup_coop_visuals()
 	adventure.new_game(phase_idx)
 	_refresh_touch_visibility()
+
+
+## Anel "Você" no coop online; câmera segue só o seu personagem.
+func _setup_coop_visuals() -> void:
+	_ring1.visible = coop
+	if _camera.get_parent() != _player:
+		_camera.reparent(_player)
+		_camera.position = Vector2.ZERO
 
 
 func select_character(char_id: String) -> void:
@@ -1241,6 +1696,9 @@ func _resume() -> void:
 
 
 func _back_to_title() -> void:
+	if coop_client != null:
+		coop_client.leave()
+	coop = false
 	adventure.stop()
 	load_area(START_AREA, START_SPAWN)
 	distance_walked = 0.0
@@ -1332,6 +1790,20 @@ func _process(delta: float) -> void:
 			adventure.aim_point = Vector2.INF
 	var z := lerpf(_camera.zoom.x, _target_zoom, clamp(delta * 8.0, 0.0, 1.0))
 	_camera.zoom = Vector2(z, z)
+	if living != null and not _paused:
+		living.tick(delta, adventure.darkness if adventure != null and _playing else 0.0)
+	_update_remotes(delta)
+	if coop and _playing and not _paused:
+		_state_timer -= delta
+		if _state_timer <= 0.0:
+			_state_timer = 0.1
+			coop_client.send({"t": "state", "x": _player.position.x, "y": _player.position.y,
+				"area": current_area, "facing": _player.facing, "moving": _player.moving})
+		if coop_client.is_host:
+			_world_timer -= delta
+			if _world_timer <= 0.0:
+				_world_timer = 0.2
+				coop_client.send(adventure.world_snapshot())
 	if not _playing or _paused:
 		_player.set_weather_move(1.0, 0.0)
 		_player.step(Vector2.ZERO, false, delta)
@@ -1368,6 +1840,26 @@ func _process(delta: float) -> void:
 	var e := exit_at(_player.position)
 	if not e.is_empty():
 		_go_through(e)
+
+
+## Amigos na sala: aparecem só na mesma tela, deslizando até a posição recebida.
+func _update_remotes(delta: float) -> void:
+	for id: String in _remotes:
+		var r: Dictionary = _remotes[id]
+		var w: Walker = r["walker"]
+		if not is_instance_valid(w):
+			continue
+		w.visible = coop and _playing and String(r["area"]) == current_area
+		if not w.visible:
+			continue
+		var target: Vector2 = r["target"]
+		var to_target := target - w.position
+		w.facing = String(r["facing"])
+		if to_target.length() > 2.0:
+			w.step(to_target.normalized(), to_target.length() > 60.0, delta)
+			w.position = w.position.lerp(target, clamp(delta * 10.0, 0.0, 1.0))
+		else:
+			w.step(Vector2.ZERO, false, delta)
 
 
 ## Converte uma posição da tela para o mapa da tela atual.

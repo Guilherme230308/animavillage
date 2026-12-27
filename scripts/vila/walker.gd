@@ -5,8 +5,10 @@ extends Node2D
 const SHEET_PATH := "res://assets/game/sophia.png"
 const FRAME_W := 25
 const FRAME_H := 40
-## Quadros em alta resolução (3x), desenhados em 1/3: mesmo tamanho no mundo, mais detalhe.
-const SPRITE_SCALE := 1.0
+## Personagem um pouco menor em relação aos caminhos (pedido do Guilherme):
+## 40px de quadro viram 30px de altura no mundo. Vale para jogador,
+## moradores e jogadores remotos (todos são Walker).
+const SPRITE_SCALE := 0.75
 ## Folha em alta resolução, usada só na tela de escolha de personagem.
 const HD_FRAME_W := 75
 const HD_FRAME_H := 120
@@ -56,6 +58,7 @@ func _ready() -> void:
 		pts.append(Vector2(cos(a) * 8.0, sin(a) * 3.0))
 	_shadow.polygon = pts
 	_shadow.color = Color(0, 0, 0, 0.35)
+	_shadow.scale = Vector2.ONE * SPRITE_SCALE
 	add_child(_shadow)
 
 	_sprite = AnimatedSprite2D.new()
@@ -205,7 +208,7 @@ func _update_stair_visual(delta: float) -> void:
 	_sprite.scale = Vector2.ONE * SPRITE_SCALE * k
 	_sprite.position = Vector2(0, _stair_t * STAIR_DROP + _stair_bob)
 	_sprite.modulate = Color(1, 1, 1).lerp(Color(0.86, 0.86, 0.9), _stair_t)
-	_shadow.scale = Vector2.ONE * k
+	_shadow.scale = Vector2.ONE * SPRITE_SCALE * k
 
 
 ## Correção de quina: bloqueado num eixo, procura uma brecha até 10 px para o lado e desliza até ela.
