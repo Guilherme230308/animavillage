@@ -926,7 +926,7 @@ func _leave_room() -> void:
 
 
 func _share_room_invite() -> void:
-	var link := "https://animavillage.pages.dev/?sala=" + coop_client.room_code
+	var link := "https://animavillage.softwareforge.com.br/?sala=" + coop_client.room_code
 	var text := "Vem jogar Anima Village comigo! Entre na sala %s: %s" % [coop_client.room_code, link]
 	if OS.has_feature("web"):
 		var js := "(function(){var text=" + JSON.stringify(text) + ";var url=" + JSON.stringify(link) \

@@ -8,7 +8,7 @@ signal scores_failed(message: String)
 signal score_submitted(ok: bool, rank: int)
 
 const API_BASE := "https://animavillage-scores.animavillage.workers.dev"
-const GAME_URL := "https://animavillage.pages.dev"
+const GAME_URL := "https://animavillage.softwareforge.com.br"
 
 var _get_request: HTTPRequest
 var _post_request: HTTPRequest

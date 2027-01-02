@@ -1265,7 +1265,7 @@ func _coop_living_tests(main: Node) -> void:
 		_check(adv.coins_got == before + 1, "anfitrião confirma moeda coletada por convidado")
 	# Texto de compartilhar leva score e link.
 	var text := ScoreClient.share_text(1234, 2, "Sophia")
-	_check(text.find("1234") >= 0 and text.find("animavillage.pages.dev") >= 0, "texto de compartilhar com recorde e link")
+	_check(text.find("1234") >= 0 and text.find("animavillage.softwareforge.com.br") >= 0, "texto de compartilhar com recorde e link")
 
 
 ## Missões: resgate de gatos e encomendas perdidas.
